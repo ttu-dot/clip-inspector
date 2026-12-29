@@ -11,9 +11,11 @@ struct Input: Sendable {
   var sides: [URL] = []
   var fingerprint: String {
     ([url] + sides.sorted { $0.path < $1.path }).map { u in
-      let r = try? u.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+      let attributes = try? fm.attributesOfItem(atPath: u.path)
+      let size = (attributes?[.size] as? NSNumber)?.int64Value ?? -1
+      let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? -1
       return
-        "\(u.standardizedFileURL.path)|\(r?.fileSize ?? -1)|\(r?.contentModificationDate?.timeIntervalSince1970 ?? -1)"
+        "\(u.standardizedFileURL.path)|\(size)|\(modified)"
     }.joined(separator: "\n")
   }
 }
