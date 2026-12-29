@@ -32,6 +32,6 @@ bash diagnose.sh "/absolute/path/to/video.mov"
 
 构建脚本从 CPAN 下载并校验锁定的 ExifTool 发行包，生成 dist/ClipInspector-universal.zip，检查双架构、签名、解压权限和 Perl。诊断命令可用 EXIFTOOL 指向脚本，输出请仅保留在本机。不要把私有素材、诊断输出或旁车提交到仓库。
 
-Linux Swift 6.0.3 测试覆盖分数帧率、缺失、冲突、样本范围、曝光、机型别名、旁车与缓存指纹。200 个空视频占位文件的目录枚举实测约 0.030 秒，不含解码、解析或 GUI。macOS 构建及启动结果以 Actions 为准，界面交互和不同系统版本仍需人工验证。
+Linux Swift 6.0.3 测试覆盖分数帧率、缺失、冲突、样本范围、曝光、机型别名、旁车与缓存指纹。200 个空视频占位文件的目录枚举实测约 0.030 秒，不含解码、解析或 GUI。macOS 26 同组测试通过，枚举约 0.024 秒。构建及启动结果以 Actions 为准，界面交互和不同系统版本仍需人工验证。
 
 项目源码适用 [Apache 2.0](LICENSE)。[ExifTool](https://exiftool.org/) © Phil Harvey 按独立的 [Artistic License](Artistic) 分发。

@@ -23,7 +23,7 @@ for arch in arm64 x86_64; do
 done
 exe="$root/MacOS/ClipInspector"
 lipo -create "$tmp/arm64" "$tmp/x86_64" -output "$exe"
-lipo -verify_arch arm64 x86_64 "$exe"
+lipo "$exe" -verify_arch arm64 x86_64
 codesign --force --sign - --timestamp=none "$app"
 cd "$out"
 ditto -c -k --keepParent "$app" ClipInspector-universal.zip
