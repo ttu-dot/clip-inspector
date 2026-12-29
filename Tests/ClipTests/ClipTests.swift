@@ -11,6 +11,37 @@ final class ClipTests: XCTestCase {
     c.normalize()
     return c
   }
+  func testUnitsAndSources() {
+    let c = sample(["IFD0:Doc1:Make":"Canon","ExifIFD:Doc1:ISO":"400",
+      "ExifIFD:Doc1:RecommendedExposureIndex":"400","Composite:Main:ISO":"3200",
+      "Canon:Doc1:WhiteBalance":"9","ExifIFD:Doc1:WhiteBalance":"1",
+      "ExifIFD:Doc1:ExposureTime":"1/30","Canon:Doc1:ExposureTime":"1/32",
+      "ExifIFD:Doc1:FNumber":"5.6","Canon:Doc1:FNumber":"5.656854",
+      "Canon:Doc1:FocalLength":"12.4","Canon:Doc1:FocalUnits":"1000",
+      "Composite:Main:FocalLength35efl":"30","File:Main:FileType":"MOV","File:Doc1:FileType":"JPEG",
+      "File:Doc1:ImageWidth":"80","Track1:Main:ImageWidth":"1920","Track1:Main:ImageHeight":"1080",
+      "T:AudioBitrate":"256000","Q:AudioAvgBitrate":"0.256 Mbps","Q:VideoBitrate":"47.2 Mbps",
+      "T:AudioSampleRate":"44100","T:AudioChannels":"2","T:VideoFrameRate":"60000/1001",
+      "T:Seconds":"59.9999","T:大小":"1230000000","T:ChromaFormat":"2","T:BitDepthLuma":"10",
+      "T:CompressorID":"hvc1","T:ExposureCompensation":"-1/3"])
+    let expected = ["ISO":"400","白平衡":"手动（色温）","快门":"1/30 s","光圈":"f/5.6","焦距":"12.4 mm",
+      "封装":"MOV","分辨率":"1920 × 1080 px","音频码率":"0.256 Mbps","码率":"47.2 Mbps",
+      "采样率":"44.1 kHz","声道":"2","回放 fps":"59.94 fps","时长":"01:00.000","大小":"1.23 GB",
+      "色度":"4:2:2","位深":"10 bit","编码":"HEVC","曝光补偿":"-0.33 EV"]
+    for (k,v) in expected { XCTAssertEqual(c[k],v,k) }
+    XCTAssertEqual(c.fields["音频码率"]?.n,256000)
+    XCTAssertEqual(c.raw["Q:AudioAvgBitrate"],"0.256 Mbps")
+    XCTAssertEqual(displayNumber("时长",3600.125),"01:00:00.125")
+    XCTAssertEqual(displayNumber("快门",1.25),"1.25 s")
+    XCTAssertEqual(displayNumber("大小",1000),"1 KB")
+    XCTAssertEqual(displayNumber("大小",1e6),"1 MB")
+    XCTAssertEqual(sample(["X:FocalLength35efl":"24"])["焦距"],"—")
+    var bad = c.raw
+    bad["Canon:Doc1:ExposureTime"] = "1/125"
+    bad["ExifIFD:Doc1:RecommendedExposureIndex"] = "100"
+    bad["Canon:Doc1:WhiteBalance"] = "0"
+    for k in ["快门","ISO","白平衡"] { XCTAssertTrue(sample(bad)[k].contains("冲突"),k) }
+  }
   func testMissing() {
     let c = sample([
       "Track1:Main:VideoFrameRate": "30000/1001", "Main:ExposureTime": "1/60", "Main:ISO": "0",
@@ -56,7 +87,7 @@ final class ClipTests: XCTestCase {
     let x = d.appendingPathComponent("video.xml")
     try Data(#"<Root><Device modelName="Camera"/><VideoFrame captureFps="120p"/></Root>"#.utf8)
       .write(to: x)
-    XCTAssertEqual(sample(sidecars([x]))["拍摄 fps"], "120")
+    XCTAssertEqual(sample(sidecars([x]))["拍摄 fps"], "120 fps")
     try Data("<!DOCTYPE Root><Root/>".utf8).write(to: x)
     XCTAssertNotNil(sidecars([x])["错误:xml"])
   }
@@ -190,6 +221,93 @@ final class ClipTests: XCTestCase {
   }
 
   #if os(macOS)
+  #if DEBUG
+  @MainActor func testWindowNavigationGeometry() async throws {
+    _ = NSApplication.shared
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true).resolvingSymlinksInPath()
+    let a = root.appendingPathComponent("A",isDirectory:true)
+    let b = root.appendingPathComponent("B",isDirectory:true)
+    for u in [a,b] { try fm.createDirectory(at:u,withIntermediateDirectories:true) }
+    try movie(4800).write(to:a.appendingPathComponent("first.mp4"))
+    try movie(5000).write(to:a.appendingPathComponent("second.mp4"))
+    let keys = ["icons","recent","tool","launchMode","customPath"]
+    let saved = keys.map { defaults.object(forKey:$0) }
+    defer {
+      try? fm.removeItem(at:root)
+      for (key,v) in zip(keys,saved) { defaults.set(v,forKey:key) }
+    }
+    defaults.set("custom",forKey:"launchMode")
+    defaults.set(a.path,forKey:"customPath")
+    defaults.set(ProcessInfo.processInfo.environment["CLIP_TEST_TOOL"],forKey:"tool")
+    for scheme in [ColorScheme.light,.dark] {
+      let m = Browser()
+      let host = NSHostingView(rootView: WindowView(m:m).environment(\.colorScheme,scheme))
+      let win = NSWindow(contentRect:NSRect(x:40,y:40,width:1100,height:710),
+                         styleMask:[.titled,.resizable],backing:.buffered,defer:false)
+      win.isReleasedWhenClosed = false
+      win.contentView = host
+      win.orderFrontRegardless()
+      defer { win.orderOut(nil); win.close(); m.cancel() }
+      func views(_ v:NSView) -> [NSView] { [v] + v.subviews.flatMap { views($0) } }
+      func check(_ dir: URL) async throws {
+        try await Task.sleep(nanoseconds:120_000_000)
+        await m.work?.value
+        try await Task.sleep(nanoseconds:150_000_000)
+        win.contentView?.layoutSubtreeIfNeeded()
+        win.displayIfNeeded()
+        XCTAssertEqual(m.folder?.path,dir.path)
+        let children = views(host)
+        func rect(_ id:String) throws -> NSRect {
+          let v = try XCTUnwrap(children.first { $0.identifier?.rawValue == id },id)
+          return v.convert(v.bounds,to:nil)
+        }
+        let bar = try rect("controls")
+        XCTAssertEqual(bar.height,44,accuracy:1)
+        XCTAssertEqual(bar.maxY,win.contentLayoutRect.maxY,accuracy:2)
+        let panel = try rect("details")
+        XCTAssertEqual(panel.maxY,bar.minY,accuracy:2)
+        XCTAssertGreaterThan(panel.height,450)
+        if dir == a {
+          XCTAssertNotNil(m.current)
+          let title = try rect("filename")
+          XCTAssertGreaterThan(title.height,5)
+          XCTAssertLessThanOrEqual(title.maxY,bar.minY)
+          XCTAssertGreaterThan(title.maxY,bar.minY-35)
+        } else { XCTAssertNil(m.current) }
+        if m.icons {
+          let tiles = try rect("tiles")
+          XCTAssertEqual(tiles.maxY,bar.minY,accuracy:2)
+        } else {
+          let table = try XCTUnwrap(children.compactMap { $0 as? NSTableView }.first { $0.tableColumns.count > 5 })
+          let header = try XCTUnwrap(table.headerView)
+          let frame = header.convert(header.bounds,to:nil)
+          XCTAssertGreaterThan(frame.height,5)
+          XCTAssertLessThanOrEqual(frame.maxY,bar.minY+1)
+          XCTAssertGreaterThan(frame.maxY,bar.minY-12)
+          XCTAssertEqual(table.numberOfRows,dir == a ? 2 : 0)
+        }
+      }
+      for icons in [false,true] {
+        m.icons = icons
+        win.setContentSize(NSSize(width:900,height:545))
+        try await check(a)
+        m.selection = m.rows.last?.id
+        try await check(a)
+        m.open(b)
+        try await check(b)
+        win.setContentSize(NSSize(width:1220,height:810))
+        m.go(true)
+        try await check(a)
+        m.go(false)
+        try await check(b)
+        m.open(a)
+        try await check(a)
+        m.refresh()
+        try await check(a)
+      }
+    }
+  }
+  #endif
   @MainActor func testTableAppearance() async throws {
     _ = NSApplication.shared
     let browser = Browser()

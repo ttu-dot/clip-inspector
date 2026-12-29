@@ -146,7 +146,7 @@ struct Engine: Sendable {
     async throws -> Clip
   {
     let u = input.url
-    let key = input.fingerprint + engine.path + version + "map7"
+    let key = input.fingerprint + engine.path + version + "map8"
     let file = cache.appendingPathComponent(
       SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined())
     let prior = (try? Data(contentsOf: file)).flatMap {
@@ -179,6 +179,9 @@ struct Engine: Sendable {
       c.raw["AV:Seconds"] = String(d.seconds)
     }
     if let tracks = try? await asset.loadTracks(withMediaType: .video), let t = tracks.first {
+      if let rate = try? await t.load(.estimatedDataRate), rate > 0 {
+        c.raw["AV:EstimatedVideoRate"] = String(rate)
+      }
       if let fps = try? await t.load(.nominalFrameRate), fps > 0 {
         c.raw["AV:NominalFPS"] = String(fps)
       }
@@ -189,11 +192,21 @@ struct Engine: Sendable {
         c.raw["AV:MinimumFrameDuration"] = "\(interval.value)/\(interval.timescale)"
       }
       if let descriptions = try? await t.load(.formatDescriptions), let f = descriptions.first {
+        if let atoms = CMFormatDescriptionGetExtension(f,
+             extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String:Any],
+           let data = atoms["hvcC"] as? Data, data.count >= 23, data[0] == 1 {
+          c.raw["AV:hvcC:ChromaFormat"] = String(data[16] & 3)
+          c.raw["AV:hvcC:BitDepthLuma"] = String(8 + (data[17] & 7))
+        }
         var type = CMFormatDescriptionGetMediaSubType(f).bigEndian
         c.raw["AV:Codec"] = withUnsafeBytes(of: &type) { String(bytes: $0, encoding: .ascii) }
       }
     }
     try Task.checkCancellation()
+    if let tracks = try? await asset.loadTracks(withMediaType: .audio), let t = tracks.first,
+       let rate = try? await t.load(.estimatedDataRate), rate > 0 {
+      c.raw["AV:EstimatedAudioRate"] = String(rate)
+    }
     c.raw.merge(sidecars(input.sides)) { a, _ in a }
     do {
       c.raw.merge(try await engine.extract(u, deep: deep)) { a, _ in a }
@@ -213,7 +226,7 @@ struct Engine: Sendable {
     }
     try Task.checkCancellation()
     c.normalize()
-    if !c.status.contains("失败") && key == input.fingerprint + engine.path + version + "map7" {
+    if !c.status.contains("失败") && key == input.fingerprint + engine.path + version + "map8" {
       try? fm.createDirectory(at: cache, withIntermediateDirectories: true)
       try? JSONEncoder().encode(c).write(to: file, options: .atomic)
     }

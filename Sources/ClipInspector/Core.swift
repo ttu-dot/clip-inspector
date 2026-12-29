@@ -20,16 +20,16 @@ let aliases = [
   "拍摄时间": "DateTimeOriginal CreationDateValue CreationDate", "镜头": "LensModel LensID",
   "拍摄 fps": "VideoFormatVideoFrameCaptureFps CaptureFrameRate RecordingFrameRate",
   "回放 fps": "VideoFrameRate NominalFPS", "快门": "ExposureTime ShutterSpeed",
-  "ISO": "ISO ISOSetting ISOSpeedRatings", "光圈": "FNumber Aperture", "焦距": "FocalLength",
+  "ISO": "ISO RecommendedExposureIndex ISOSetting ISOSpeedRatings", "光圈": "FNumber Aperture", "焦距": "FocalLength",
   "曝光补偿": "ExposureCompensation", "白平衡": "WhiteBalance", "色温": "ColorTemperature ColorTemperatureSetting WhiteBalanceKelvin",
   "Gamma": "CaptureGammaEquation GammaEquation", "时长": "Seconds Duration",
   "编码": "VideoFormatVideoFrameVideoCodec CompressorID Codec", "Profile": "AVCProfile VideoProfile",
-  "码率": "VideoAvgBitrate VideoBitrate",
+  "码率": "VideoAvgBitrate VideoBitrate EstimatedVideoRate",
   "位深": "BitDepthLuma BitsPerComponent", "色度": "ChromaFormat ChromaSubsampling",
   "原色": "ColorPrimaries", "传递": "TransferCharacteristics", "矩阵": "MatrixCoefficients",
   "范围": "VideoFullRangeFlag", "封装": "FileType", "音频编码": "AudioFormat",
   "采样率": "AudioSampleRate", "声道": "AudioChannels AudioFormatNumOfChannel",
-  "音频码率": "AudioAvgBitrate AudioBitrate",
+  "音频码率": "AudioAvgBitrate AudioBitrate EstimatedAudioRate",
 ]
 func number(_ s: String) -> Double? {
   let p = s.trimmingCharacters(in: CharacterSet(charactersIn: " pP")).components(separatedBy: "/")
@@ -37,6 +37,76 @@ func number(_ s: String) -> Double? {
     (a / b).isFinite
   else { return nil }
   return a / b
+}
+private let units: [String: [String: Double]] = [
+  "采样率":["khz":1000,"hz":1], "大小":["gb":1e9,"mb":1e6,"kb":1000,"b":1],
+  "光圈":[:], "焦距":["mm":1], "快门":["ms":0.001,"s":1], "时长":["ms":0.001,"s":1],
+  "色温":["k":1], "拍摄 fps":["fps":1], "回放 fps":["fps":1],
+  "ISO":[:], "声道":[:], "曝光补偿":["ev":1], "位深":["bit":1]
+]
+func quantity(_ field: String, _ raw: String) -> Double? {
+  var s = raw.lowercased().trimmingCharacters(in: .whitespaces)
+  if field == "光圈", s.hasPrefix("f/") { s.removeFirst(2) }
+  let suffixes = field.hasSuffix("码率") ?
+    ["mbps":1e6,"mb/s":1e6,"mbit/s":1e6,"kbps":1e3,"kbit/s":1e3,"bps":1,"bit/s":1] : units[field] ?? [:]
+  if field.hasSuffix("码率"), raw.contains("B/s") { return nil }
+  for suffix in suffixes.keys.sorted(by: { $0.count > $1.count }) where s.hasSuffix(suffix) {
+    return number(String(s.dropLast(suffix.count))).map { $0 * suffixes[suffix]! }
+  }
+  return number(s)
+}
+func displayNumber(_ field: String, _ n: Double) -> String {
+  func decimal(_ value: Double, _ digits: Int = 3) -> String {
+    var s = String(format: "%.*f", digits, value)
+    while s.last == "0" { s.removeLast() }
+    if s.last == "." { s.removeLast() }
+    return s == "-0" ? "0" : s
+  }
+  switch field {
+  case "快门":
+    if n > 0 && n < 1 && abs(1/n - (1/n).rounded()) < 0.000001 {
+      return String(format: "1/%.0f s", 1/n)
+    }
+    return decimal(n, 8) + " s"
+  case "光圈": return "f/" + decimal(n, n < 1 ? 2 : 1)
+  case "焦距": return decimal(n) + " mm"
+  case "码率","音频码率": return decimal(n/1e6, n < 1000 ? 6 : 3) + " Mbps"
+  case "采样率": return decimal(n/1000) + " kHz"
+  case "位深": return decimal(n) + " bit"
+  case "曝光补偿": return (n > 0 ? "+" : "") + decimal(n,2) + " EV"
+  case "拍摄 fps","回放 fps": return decimal(n) + " fps"
+  case "色温": return decimal(n) + " K"
+  case "大小":
+    for (scale, suffix) in [(1e9," GB"),(1e6," MB"),(1e3," KB")] where n >= scale {
+      return decimal(n/scale, 2) + suffix
+    }
+    return decimal(n) + " B"
+  case "时长":
+    guard n >= 0 && n < 1e12 else { return "—" }
+    let m = Int((n * 1000).rounded())
+    let h = m / 3600000
+    return (h > 0 ? String(format:"%02ld:",h) : "") +
+      String(format:"%02ld:%02ld.%03ld",m/60000%60,m/1000%60,m%1000)
+  default: return decimal(n)
+  }
+}
+func namedValue(_ field: String, _ s: String) -> String {
+  let key = s.lowercased()
+  switch field {
+  case "Gamma": return equation(s) ?? s
+  case "编码":
+    if key.hasPrefix("avc_") { return "AVC" }
+    if key.hasPrefix("hevc_") { return "HEVC" }
+    return ["avc1":"AVC","avc3":"AVC","h264":"AVC","hvc1":"HEVC","hev1":"HEVC",
+            "apch":"ProRes 422 HQ","apcn":"ProRes 422","apcs":"ProRes 422 LT",
+            "apco":"ProRes 422 Proxy","ap4h":"ProRes 4444","ap4x":"ProRes 4444 XQ"][key] ?? s
+  case "音频编码": return ["twos":"LPCM","sowt":"LPCM","lpcm":"LPCM","alac":"ALAC"][key] ?? s
+  case "色度": return ["0":"4:0:0","1":"4:2:0","2":"4:2:2","3":"4:4:4","420":"4:2:0","422":"4:2:2","444":"4:4:4"][s] ?? s
+  case "范围": return ["1":"Full","0":"Limited"][s] ?? s
+  case "传递": return ["1":"BT.709","2":"未指定","16":"PQ","18":"HLG"][s] ?? s
+  case "原色","矩阵": return ["1":"BT.709","2":"未指定","9":"BT.2020"][s] ?? s
+  default: return s
+  }
 }
 struct Value: Codable {
   var text: String
@@ -62,46 +132,69 @@ struct Clip: Identifiable, Codable {
         !["", "unknown", "-", "n/a"].contains(v.lowercased())
       else { continue }
       if ["GammaEquation", "CaptureGammaEquation"].contains(tag), equation(v) == nil { continue }
+      if ["FileType","ImageWidth","ImageHeight"].contains(tag) && k.contains(":Doc") { continue }
       index[tag, default: []].append(k)
     }
     for field in groups.flatMap({ $0.1 }) {
       let tags = (aliases[field] ?? field).components(separatedBy: " ")
-      let numeric = ["ISO", "快门", "光圈", "焦距", "色温", "拍摄 fps", "回放 fps", "时长", "大小"].contains(field)
+      let numeric = units[field] != nil || field.hasSuffix("码率")
+      let canon = index["Make"]?.contains { raw[$0] == "Canon" } == true
+      func value(_ key: String) -> String {
+        let v = raw[key]!
+        if field == "白平衡" {
+          if key.hasPrefix("Canon:"), v == "9" { return "手动（色温）" }
+          if key.hasPrefix("ExifIFD:") { return ["1":"手动","0":"自动"][v] ?? v }
+        }
+        return namedValue(field, v)
+      }
       var buckets = [String: [String]]()
       var order = [String]()
       for tag in tags {
         for key in index[tag] ?? [] {
           let parts = key.components(separatedBy: ":")
-          let timed = parts.contains(where: { $0.hasPrefix("Doc") }) || key.hasPrefix("SRT:")
+          let timed = key.hasPrefix("SRT:") || (parts.contains { $0.hasPrefix("Doc") }
+            && (key.hasPrefix("Track") || key.hasPrefix("RTMD:") || key.hasPrefix("XML:Timed")))
+          if field == "镜头", tag == "LensID", number(raw[key]!) != nil { continue }
+          if tag.hasPrefix("Estimated"), !order.isEmpty { continue }
+          if field == "色度", tag == "ChromaSubsampling", number(raw[key]!) != nil { continue }
           let bucket = (parts.first ?? "") + ":" + tag + (timed ? " · 样本" : "")
-          if field == "色温", !(1000...50000).contains(number(raw[key]!) ?? 0) { continue }
-          if numeric && (number(raw[key]!) ?? 0) <= 0 { continue }
+          if numeric {
+            guard let n = quantity(field, raw[key]!), n.isFinite, n > 0 || field == "曝光补偿" || (field == "大小" && n == 0) else { continue }
+            if field == "色温", !(1000...50000).contains(n) { continue }
+          }
           if buckets[bucket] == nil { order.append(bucket) }
           buckets[bucket, default: []].append(key)
         }
       }
-      guard let first = order.first, let keys = buckets[first] else { continue }
-      let values = keys.compactMap { field == "Gamma" ? equation(raw[$0]!) : raw[$0] }
-      let nums = values.compactMap(number)
-      var label = values[0]
-      func format(_ n: Double) -> String {
-        if field == "快门" && n < 1 && abs(1 / n - (1 / n).rounded()) < 0.000001 {
-          return String(format: "1/%.0f s", 1 / n)
-        }
-        return (field == "光圈" ? "F" : "") + String(format: "%.8g", n)
-          + (["焦距": " mm", "时长": " s", "快门": " s", "色温": " K"][field] ?? "")
+      if order.contains(where: { !$0.hasPrefix("Composite:") }) {
+        order.removeAll { $0.hasPrefix("Composite:") }
       }
+      if canon {
+        // Prefer EXIF rational exposure and f-number over Canon's quantized APEX.
+        if let i = order.firstIndex(where: { $0.hasPrefix("ExifIFD:") }) {
+          order.insert(order.remove(at: i), at: 0)
+        }
+        if field == "白平衡", let i = order.firstIndex(where: { $0.hasPrefix("Canon:") }) {
+          order.insert(order.remove(at: i), at: 0)
+        }
+      }
+      guard let first = order.first, let keys = buckets[first] else { continue }
+      let values = keys.map(value)
+      let nums = numeric ? values.compactMap { quantity(field, $0) } : []
+      var label = values[0]
+      func format(_ n: Double) -> String { displayNumber(field,n) }
       let timed = first.hasSuffix("样本")
       if numeric, let lo = nums.min(), let hi = nums.max() {
-        label = format(lo) + (lo == hi ? "" : "–" + format(hi))
+        label = format(lo) + (format(lo) == format(hi) ? "" : "–" + format(hi))
       } else if timed && Set(values).count > 1 {
         label = "多值"
       }
       if field == "白平衡", fields["品牌"]?.text == "Sony", first.hasPrefix("Track"), label == "6" {
         label = "自定义"
       }
+      if first.hasPrefix("AV:Estimated") { label = "≈ " + label }
       let qualifier = !timed ? "" : keys.count == 1 ? " · 仅单点" :
-        (Set(values).count > 1 ? " · 采样范围" : "")
+        ((numeric ? Set(nums.map(format)).count : Set(values).count) > 1 ? " · 采样范围" : "")
       label += qualifier
       let sources = order.map { bucket in
         bucket.hasSuffix("样本") ? bucket + " ×" + String(buckets[bucket]?.count ?? 0) : bucket
@@ -114,11 +207,21 @@ struct Clip: Identifiable, Codable {
             return false
           }
           return buckets[b]!.contains { k in
-            let v = raw[k]!
-            if numeric, let n = number(v) { return !nums.contains { abs($0 - n) < 0.00001 } }
-            return !values.contains(field == "Gamma" ? equation(v) ?? v : v)
+            let v = value(k)
+            if numeric, let n = quantity(field,v) {
+              return !nums.contains { a in
+                if canon && first.hasPrefix("ExifIFD:") && b.hasPrefix("Canon:") {
+                  if field == "快门" && abs(log2(a/n)) <= 0.125 { return true }
+                  if field == "光圈" && abs(2*log2(a/n)) <= 0.125 { return true }
+                }
+                if field == "时长" || field.hasSuffix("fps") { return abs(a-n) <= 0.0005 }
+                return abs(a-n) < max(1e-10,abs(a)*1e-7)
+              }
+            }
+            if field == "白平衡", values.contains("手动（色温）"), v == "手动" { return false }
+            return !values.contains(v)
           }
-        } || (!timed && Set(values).count > 1)
+        } || (!timed && (numeric ? Set(nums).count : Set(values).count) > 1)
       fields[field] = Value(
         text: label + (conflict ? " ⚠︎ 冲突" : ""), source: sources.joined(separator: ", "),
         n: numeric ? nums.min() : nil)
@@ -134,9 +237,19 @@ struct Clip: Identifiable, Codable {
       }
     }
     if fields["分辨率"] == nil, let wk = index["ImageWidth"]?.first,
-      let hk = index["ImageHeight"]?.first, let w = raw[wk], let h = raw[hk]
-    {
+      let w = raw[wk] {
+      let hk = String(wk.dropLast("ImageWidth".count)) + "ImageHeight"
+      if let h = raw[hk] {
       fields["分辨率"] = Value(text: w + " × " + h, source: wk + " + " + hk)
+      }
+    }
+    if var v = fields["分辨率"] {
+      let dims = v.text.components(separatedBy: " × ").compactMap { Double($0) }
+      if dims.count == 2 {
+        v.text += " px"
+        v.n = dims[0] * dims[1]
+        fields["分辨率"] = v
+      }
     }
     search = ([id.lastPathComponent] + fields.values.map { $0.text } + raw.values).joined(
       separator: "\n")

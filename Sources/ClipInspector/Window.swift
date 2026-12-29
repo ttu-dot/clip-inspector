@@ -1,6 +1,27 @@
 #if os(macOS)
   import SwiftUI
 
+  #if DEBUG
+  struct GeometryMark: NSViewRepresentable {
+    let name: String
+    func makeNSView(context: Context) -> NSView {
+      let v = NSView()
+      v.identifier = NSUserInterfaceItemIdentifier(name)
+      return v
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
+  }
+  #endif
+  extension View {
+    @ViewBuilder func probe(_ name: String) -> some View {
+      #if DEBUG
+      background(GeometryMark(name: name).allowsHitTesting(false))
+      #else
+      self
+      #endif
+    }
+  }
+
   enum Finish: String {
     case system, silver, graphite
     var scheme: ColorScheme? {
@@ -40,7 +61,7 @@
     }
     var body: some View {
       VStack(alignment: .leading, spacing: 10) {
-        Text(clip.id.lastPathComponent).font(.headline).lineLimit(2)
+        Text(clip.id.lastPathComponent).font(.headline).lineLimit(2).probe("filename")
         Text(clip.status).font(.caption).foregroundStyle(.secondary)
         HStack {
           Menu("复制") {
@@ -272,29 +293,6 @@
     @ObservedObject var m: Browser
     var body: some View {
       VStack(spacing: 0) {
-      HSplitView {
-        Sidebar(tree: m.navigation, browser: m)
-          .frame(minWidth: 150, idealWidth: 225, maxWidth: 440, maxHeight: .infinity)
-          .background(Color(nsColor: ink(dark ? 0x292c33 : 0xe3e8f0)))
-        VStack(alignment: .leading) {
-          ZStack {
-            if m.icons { Icons(model: m).id(m.generation) }
-            else { GridView(model: m) }
-          }.frame(maxWidth: .infinity, maxHeight: .infinity)
-          Text(m.message).foregroundStyle(.secondary).padding(.horizontal).padding(.bottom, 6)
-        }.frame(minWidth: 320, idealWidth: 670, maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: ink(dark ? 0x202228 : 0xffffff)))
-        ZStack(alignment: .topLeading) {
-          if let c = m.current {
-            Detail(model: m, clip: c)
-          } else {
-            ContentUnavailableView("选择视频", systemImage: "film")
-          }
-        }.frame(minWidth: 290, idealWidth: 340, maxWidth: 650, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: ink(dark ? 0x191b20 : 0xf1f3f7)))
-      }
-      }
-      .safeAreaInset(edge: .top, spacing: 0) {
         HStack(spacing: 16) {
         Button("打开", systemImage: "folder.badge.plus", action: m.choose)
         Button("返回", systemImage: "chevron.left") { m.go(true) }.disabled(m.back.isEmpty)
@@ -309,8 +307,29 @@
         TextField("搜索文件、机型或元数据", text: $m.query).frame(width: 215)
         SettingsLink { Image(systemName: "gearshape") }
         }.labelStyle(.iconOnly).buttonStyle(.borderless)
-          .padding(.horizontal, 22).frame(maxWidth: .infinity, minHeight: 44)
-          .background(MetalBar()).overlay(alignment: .bottom) { Divider() }
+          .padding(.horizontal, 22).frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
+          .background(MetalBar()).probe("controls").overlay(alignment: .bottom) { Divider() }
+      HSplitView {
+        Sidebar(tree: m.navigation, browser: m)
+          .frame(minWidth: 150, idealWidth: 225, maxWidth: 440, maxHeight: .infinity)
+          .background(Color(nsColor: ink(dark ? 0x292c33 : 0xe3e8f0)))
+        VStack(alignment: .leading) {
+          ZStack {
+            if m.icons { Icons(model: m).id(m.generation).probe("tiles") }
+            else { GridView(model: m) }
+          }.frame(maxWidth: .infinity, maxHeight: .infinity)
+          Text(m.message).lineLimit(2).foregroundStyle(.secondary).padding(.horizontal).padding(.bottom, 6)
+        }.frame(minWidth: 320, idealWidth: 670, maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: ink(dark ? 0x202228 : 0xffffff)))
+        ZStack(alignment: .topLeading) {
+          if let c = m.current {
+            Detail(model: m, clip: c)
+          } else {
+            ContentUnavailableView("选择视频", systemImage: "film")
+          }
+        }.frame(minWidth: 290, idealWidth: 340, maxWidth: 650, maxHeight: .infinity, alignment: .topLeading)
+        .probe("details").background(Color(nsColor: ink(dark ? 0x191b20 : 0xf1f3f7)))
+      }
       }
       .tint(Color(nsColor: ink(dark ? 0x86b2e1 : 0x466e9e)))
       .frame(minWidth: 840, maxWidth: .infinity, minHeight: 540, maxHeight: .infinity)

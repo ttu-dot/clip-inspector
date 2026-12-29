@@ -23,6 +23,10 @@ Clip Inspector 是 macOS 14+ 本地视频元数据浏览器。只读素材和同
  
 ## 字段边界
 
+列表和常用详情使用实际焦距 mm、光圈 f/、快门 s、曝光补偿 EV、帧率 fps、位深 bit、采样率 kHz、十进制文件大小和 Mbps（每秒一百万比特）。≈ 表示 AVFoundation 的单轨估算码率。保留原始值，排序和曝光计算使用未格式化的数值。
+
+封装和尺寸排除嵌入预览图。Canon 采用 EXIF 分数曝光及光圈，容许厂商 APEX 在 1/8 EV 内的量化差异。直接 ISO 与 RecommendedExposureIndex 优先于 Composite 推导结果。厂商手动色温模式与 EXIF 手动白平衡相容；明显分歧仍提示冲突。ExifTool 已按 FocalUnits 把焦距换算成毫米，不再次缩放。
+
 设置 → 外观提供跟随系统、Silver 浅色和 Graphite 深色。常用字段分组显示，右击可复制长值。
 
 Gamma 优先读取相机 RTMD 0x3210 完整 16 字节标识，参考 [Sony 解析器](https://github.com/AdrianEddy/telemetry-parser/blob/master/src/sony/rtmd_tags.rs) 和 [SMPTE 标签注册表](https://registry.smpte-ra.org/view/published/Labels.xml)。支持 S-Log、S-Log2、BT.709、Linear、PQ、HLG 等明确映射，以及可识别的 CaptureGammaEquation / GammaEquation 名称。未知标识保留原值，不根据 Picture Profile、编码传递特性或色彩原色推测。
