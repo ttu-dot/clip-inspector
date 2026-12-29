@@ -141,7 +141,8 @@ struct Engine: Sendable {
     return NSBitmapImageRep(cgImage: frame.image).representation(using: .jpeg, properties: [:])
   }
 
-  func readClip(_ input: Input, engine: Engine, version: String, deep: Bool, force: Bool)
+  func readClip(_ input: Input, engine: Engine, version: String, deep: Bool, force: Bool,
+    progress: @escaping @MainActor @Sendable (Clip) -> Void)
     async throws -> Clip
   {
     let u = input.url
@@ -160,6 +161,19 @@ struct Engine: Sendable {
     if let bytes = info.fileSize { c.raw["系统:大小"] = String(bytes) }
     if let d = info.creationDate { c.raw["系统:创建"] = d.ISO8601Format() }
     if let d = info.contentModificationDate { c.raw["系统:修改"] = d.ISO8601Format() }
+    if deep && ["mp4", "mov", "m4v"].contains(u.pathExtension.lowercased()) {
+      // Stop after the first complete local set for the fast preview.
+      try? RTMD.read(u, maximum: 1) { i, packet in
+        c.applyPacket(i, packet)
+      }
+      if !c.raw.keys.filter({ $0.hasPrefix("RTMD:") }).isEmpty {
+        c.status = "自动读取中…"
+        c.normalize()
+        await progress(c)
+      }
+      try Task.checkCancellation()
+      try? RTMD.read(u) { i, packet in c.applyPacket(i, packet) }
+    }
     let asset = AVURLAsset(url: u)
     if let d = try? await asset.load(.duration), d.seconds.isFinite {
       c.raw["AV:Seconds"] = String(d.seconds)
@@ -196,16 +210,6 @@ struct Engine: Sendable {
     try Task.checkCancellation()
     if c.raw.keys.contains(where: { $0.hasPrefix("冲突:") || $0.hasPrefix("错误:") }) {
       c.status += " · ⚠︎ 旁车异常"
-    }
-    if deep && ["mp4", "mov", "m4v"].contains(u.pathExtension.lowercased()) {
-      let needISO = !c.raw.keys.contains { $0.hasSuffix(":ISO") }
-      let needExposure = !c.raw.keys.contains { $0.hasSuffix(":ExposureTime") }
-      try? RTMD.read(u) { i, packet in
-        let prefix = "RTMD:Doc\(i+1):"
-        if let k = packet.kelvin { c.raw[prefix + "0x810E:ColorTemperature"] = String(k) }
-        if needISO, let iso = packet.iso { c.raw[prefix + "0x810B:ISO"] = String(iso) }
-        if needExposure, let t = packet.exposure { c.raw[prefix + "0x8109:ExposureTime"] = t }
-      }
     }
     try Task.checkCancellation()
     c.normalize()
@@ -295,7 +299,7 @@ enum RTMD {
     let start: Int
     let end: Int
   }
-  static func read(_ url: URL, visit: (Int, Packet) -> Void) throws {
+  static func read(_ url: URL, maximum: Int = 120000, visit: (Int, Packet) -> Void) throws {
     let handle = try FileHandle(forReadingFrom: url)
     defer { try? handle.close() }
     let length = try handle.seekToEnd()
@@ -364,7 +368,7 @@ enum RTMD {
         var offset = try numberAt(co.start+8+(chunk-1)*width, co, width)
         guard let block = media.first(where: { $0.start <= offset && offset < $0.end }) else { throw invalid }
         for _ in 0..<perChunk {
-          if index >= min(count, 120000) { return }
+          if index >= min(count, maximum) { return }
           let size = fixed == 0 ? try numberAt(sz.start+12+index*4, sz) : fixed
           guard size > 0 && size <= 1_048_576 else { throw invalid }
           if let packet = parse(try readBytes(offset, size, in: block)) { visit(index, packet) }
@@ -374,5 +378,14 @@ enum RTMD {
       }
       return
     }
+  }
+}
+
+extension Clip {
+  mutating func applyPacket(_ i: Int, _ packet: RTMD.Packet) {
+    let prefix = "RTMD:Doc\(i+1):"
+    if let k = packet.kelvin { raw[prefix + "0x810E:ColorTemperature"] = String(k) }
+    if let iso = packet.iso { raw[prefix + "0x810B:ISO"] = String(iso) }
+    if let t = packet.exposure { raw[prefix + "0x8109:ExposureTime"] = t }
   }
 }

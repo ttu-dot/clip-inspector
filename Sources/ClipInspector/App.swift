@@ -166,7 +166,7 @@
           items = list
           indices = Dictionary(uniqueKeysWithValues: list.indices.map { (list[$0].url, $0) })
           rows = list.map { Clip(id: $0.url) }
-          selection = list.first { $0.url.path == url.path }?.url ?? list.first?.url
+          selection = list.first { $0.url.lastPathComponent == url.lastPathComponent && url.path != dir.path }?.url ?? list.first?.url
           message = list.isEmpty ? "没有支持的视频文件" : "正在读取…"
           let v = await check()
           try Task.checkCancellation()
@@ -223,7 +223,10 @@
       jobs[i] = Task(priority: priority) {
         let result: Clip
         do {
-          result = try await readClip(input, engine: e, version: v, deep: true, force: force)
+          result = try await readClip(input, engine: e, version: v, deep: true, force: force) { partial in
+            guard !Task.isCancelled, self.generation == token else { return }
+            self.rows[i] = partial
+          }
         } catch {
           result = Clip(id: input.url, status: "读取失败 · " + error.localizedDescription)
         }

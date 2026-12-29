@@ -200,10 +200,12 @@ final class ClipTests: XCTestCase {
       if k != 5200 { try (movie(k) + Data([0])).write(to: file) }
       m.open(file)
       await m.work?.value
+      XCTAssertEqual(m.selection?.lastPathComponent, "selected.mp4")
       for _ in 0..<200 {
         if m.current?["色温"] == "\(k) K" { break }
         try await Task.sleep(nanoseconds: 50_000_000)
       }
+      print("Synthetic selection", m.current?.id.lastPathComponent ?? "-", m.current?.status ?? "-", m.rows.map { $0.status })
       XCTAssertEqual(m.current?["快门"], "1/125 s")
       XCTAssertEqual(m.current?["ISO"], "400")
       XCTAssertEqual(m.current?["色温"], "\(k) K")
