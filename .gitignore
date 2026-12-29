@@ -1,0 +1,11 @@
+.build/
+dist/
+.DS_Store
+.swiftpm/
+xcuserdata/
+*.[Mm][Pp]4
+*.[Mm][Oo][Vv]
+*.[Mm][Xx][Ff]
+*.[Mm]4[Vv]
+*.[Ss][Rr][Tt]
+*.[Xx][Mm][Ll]

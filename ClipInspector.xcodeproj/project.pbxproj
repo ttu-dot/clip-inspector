@@ -1,0 +1,148 @@
+// !$*UTF8*$!
+{
+archiveVersion = 1;
+classes = {
+};
+objectVersion = 56;
+objects = {
+AAAAAAAAAAAAAAAAAAAAAAA1 = {
+isa = "PBXFileReference";
+lastKnownFileType = "sourcecode.swift";
+path = "Sources/ClipInspector/Core.swift";
+sourceTree = "<group>";
+};
+AAAAAAAAAAAAAAAAAAAAAAA2 = {
+isa = "PBXFileReference";
+lastKnownFileType = "sourcecode.swift";
+path = "Sources/ClipInspector/Reader.swift";
+sourceTree = "<group>";
+};
+AAAAAAAAAAAAAAAAAAAAAAA3 = {
+isa = "PBXFileReference";
+lastKnownFileType = "sourcecode.swift";
+path = "Sources/ClipInspector/App.swift";
+sourceTree = "<group>";
+};
+AAAAAAAAAAAAAAAAAAAAAAA4 = {
+isa = "PBXFileReference";
+lastKnownFileType = "sourcecode.swift";
+path = "Sources/ClipInspector/Window.swift";
+sourceTree = "<group>";
+};
+AAAAAAAAAAAAAAAAAAAAAAA5 = {
+isa = "PBXBuildFile";
+fileRef = "AAAAAAAAAAAAAAAAAAAAAAA1";
+};
+AAAAAAAAAAAAAAAAAAAAAAA6 = {
+isa = "PBXBuildFile";
+fileRef = "AAAAAAAAAAAAAAAAAAAAAAA2";
+};
+AAAAAAAAAAAAAAAAAAAAAAA7 = {
+isa = "PBXBuildFile";
+fileRef = "AAAAAAAAAAAAAAAAAAAAAAA3";
+};
+AAAAAAAAAAAAAAAAAAAAAAA8 = {
+isa = "PBXBuildFile";
+fileRef = "AAAAAAAAAAAAAAAAAAAAAAA4";
+};
+AAAAAAAAAAAAAAAAAAAAAAA9 = {
+isa = "PBXFileReference";
+explicitFileType = "wrapper.application";
+path = "Clip Inspector.app";
+sourceTree = "BUILT_PRODUCTS_DIR";
+};
+AAAAAAAAAAAAAAAAAAAAAA10 = {
+isa = "PBXGroup";
+children = ("AAAAAAAAAAAAAAAAAAAAAAA9");
+name = "Products";
+sourceTree = "<group>";
+};
+AAAAAAAAAAAAAAAAAAAAAA11 = {
+isa = "PBXGroup";
+children = ("AAAAAAAAAAAAAAAAAAAAAAA1","AAAAAAAAAAAAAAAAAAAAAAA2","AAAAAAAAAAAAAAAAAAAAAAA3","AAAAAAAAAAAAAAAAAAAAAAA4","AAAAAAAAAAAAAAAAAAAAAA10");
+sourceTree = "<group>";
+};
+AAAAAAAAAAAAAAAAAAAAAA12 = {
+isa = "PBXSourcesBuildPhase";
+files = ("AAAAAAAAAAAAAAAAAAAAAAA5","AAAAAAAAAAAAAAAAAAAAAAA6","AAAAAAAAAAAAAAAAAAAAAAA7","AAAAAAAAAAAAAAAAAAAAAAA8");
+buildActionMask = 2147483647;
+runOnlyForDeploymentPostprocessing = 0;
+};
+AAAAAAAAAAAAAAAAAAAAAA13 = {
+isa = "XCBuildConfiguration";
+name = "Debug";
+buildSettings = {
+PRODUCT_NAME = "Clip Inspector";
+EXECUTABLE_NAME = "ClipInspector";
+PRODUCT_BUNDLE_IDENTIFIER = "io.ttudot.clipinspector";
+INFOPLIST_FILE = "Info.plist";
+CODE_SIGN_IDENTITY = "-";
+SWIFT_VERSION = "5.0";
+};
+};
+AAAAAAAAAAAAAAAAAAAAAA14 = {
+isa = "XCBuildConfiguration";
+name = "Release";
+buildSettings = {
+PRODUCT_NAME = "Clip Inspector";
+EXECUTABLE_NAME = "ClipInspector";
+PRODUCT_BUNDLE_IDENTIFIER = "io.ttudot.clipinspector";
+INFOPLIST_FILE = "Info.plist";
+CODE_SIGN_IDENTITY = "-";
+SWIFT_VERSION = "5.0";
+};
+};
+AAAAAAAAAAAAAAAAAAAAAA15 = {
+isa = "XCConfigurationList";
+buildConfigurations = ("AAAAAAAAAAAAAAAAAAAAAA13","AAAAAAAAAAAAAAAAAAAAAA14");
+defaultConfigurationIsVisible = 0;
+defaultConfigurationName = "Release";
+};
+AAAAAAAAAAAAAAAAAAAAAA16 = {
+isa = "PBXNativeTarget";
+name = "ClipInspector";
+productName = "Clip Inspector";
+productType = "com.apple.product-type.application";
+productReference = "AAAAAAAAAAAAAAAAAAAAAAA9";
+buildConfigurationList = "AAAAAAAAAAAAAAAAAAAAAA15";
+buildPhases = ("AAAAAAAAAAAAAAAAAAAAAA12");
+buildRules = ();
+dependencies = ();
+};
+AAAAAAAAAAAAAAAAAAAAAA17 = {
+isa = "XCBuildConfiguration";
+name = "Debug";
+buildSettings = {
+MACOSX_DEPLOYMENT_TARGET = "14.0";
+SDKROOT = "macosx";
+};
+};
+AAAAAAAAAAAAAAAAAAAAAA18 = {
+isa = "XCBuildConfiguration";
+name = "Release";
+buildSettings = {
+MACOSX_DEPLOYMENT_TARGET = "14.0";
+SDKROOT = "macosx";
+};
+};
+AAAAAAAAAAAAAAAAAAAAAA19 = {
+isa = "XCConfigurationList";
+buildConfigurations = ("AAAAAAAAAAAAAAAAAAAAAA17","AAAAAAAAAAAAAAAAAAAAAA18");
+defaultConfigurationIsVisible = 0;
+defaultConfigurationName = "Release";
+};
+AAAAAAAAAAAAAAAAAAAAAA20 = {
+isa = "PBXProject";
+buildConfigurationList = "AAAAAAAAAAAAAAAAAAAAAA19";
+compatibilityVersion = "Xcode 14.0";
+mainGroup = "AAAAAAAAAAAAAAAAAAAAAA11";
+productRefGroup = "AAAAAAAAAAAAAAAAAAAAAA10";
+targets = ("AAAAAAAAAAAAAAAAAAAAAA16");
+developmentRegion = "en";
+knownRegions = ("en","Base");
+projectDirPath = "";
+projectRoot = "";
+};
+};
+rootObject = "AAAAAAAAAAAAAAAAAAAAAA20";
+}

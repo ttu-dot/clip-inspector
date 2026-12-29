@@ -1,1 +1,37 @@
 # clip-inspector
+
+Clip Inspector 是 macOS 14+ 本地视频元数据浏览器。只读素材和同目录同主文件名 XML / SRT，无账号、上传或遥测。支持 MP4、MOV、M4V、MXF 的目录筛选，具体解码能力取决于系统。
+
+## 安装
+
+在 [Releases](https://github.com/ttu-dot/clip-inspector/releases) 下载 ClipInspector-universal.zip 和 SHA256SUMS。在下载目录执行 `shasum -a 256 -c SHA256SUMS` 核对文件，再解压并拖入“应用程序”。发布包面向 Apple Silicon 和 Intel。仅 ad-hoc 签名，未经 Apple 公证。首次启动若系统提示无法验证开发者，先核对来源和摘要。确认可信后在“系统设置 → 隐私与安全性”中对该应用选择“仍要打开”。如提示恶意软件或文件损坏，请停止并核查。[Apple 说明](https://support.apple.com/en-us/102445)
+
+## 浏览
+
+- ⌘O 选目录或视频，也可拖入。双击子文件夹，⌘[ / ⌘] 前后导航，⌘R 强制刷新。每次只枚举当前目录。
+- 单击列头排序，拖动调序或改宽，右击列头选择显示列和缩略图。搜索框匹配文件名、机型、镜头和标签值。方向键选择，空格预览。
+- 选中后点“深度读取”提取内嵌时序数据。快速读取未覆盖的字段先显示 —。右击字段复制值，切换“全部元数据”查标签及来源。复制内容可能包含路径、位置和设备标识，分享前请检查。
+- 两个基础读取任务和一个手动深读任务。缓存包括路径、标签和缩略图，位于 ~/Library/Caches/io.ttudot.clipinspector，设置中可清除。最近目录另存于偏好设置。
+- 发布包包含 ExifTool 13.30、原始发行包、版权声明及 Artistic 许可，调用 /usr/bin/perl。系统缺少 Perl 时可在设置选可信 exiftool，或安装 brew install exiftool。无 ExifTool 时仍尝试 AVFoundation。应用不会自动安装软件。
+
+## 字段边界
+
+内嵌 XML DeviceModelName / Model 与厂商字段保留在原始列表。拍摄 fps 只接受明确的拍摄标签，视频轨帧率和时间码不能替代。快门角度只在曝光与拍摄帧率都有依据且未发现冲突时计算。时序范围仅代表解析样本。通过分组、Doc 和 Copy 对照 SampleTime。SRT 仅处理时间块内已知方括号参数。XML 禁用外部实体并拒绝 DTD。超 16 MB 旁车跳过。ExifTool 快读限 20 秒，深读限 120 秒，输出上限 64 MB。
+
+单份实拍文件的私有只读验证确认内嵌 XML 可区分机型、拍摄帧率与回放帧率，深读可取得时序曝光、ISO、白平衡。光圈、焦距、镜头、色温没有可靠值。文件内容 SHA-256 前后一致。没有实拍慢动作、动态曝光或旁车样本。未做 VFR 逐帧检测，AV 轨道名义速率仅作回放参考。色彩和编码高级字段可能缺失。原始列表是 ExifTool 数字模式的标签值。
+
+## 开发
+
+Xcode 打开 ClipInspector.xcodeproj 可直接开发应用，或打开 Package.swift 执行测试。开发运行使用外部 ExifTool。macOS 上安装 Xcode 后执行
+
+```sh
+swift test
+bash build.sh
+bash diagnose.sh "/absolute/path/to/video.mov"
+```
+
+构建脚本从 CPAN 下载并校验锁定的 ExifTool 发行包，生成 dist/ClipInspector-universal.zip，检查双架构、签名、解压权限和 Perl。诊断命令可用 EXIFTOOL 指向脚本，输出请仅保留在本机。不要把私有素材、诊断输出或旁车提交到仓库。
+
+Linux Swift 6.0.3 测试覆盖分数帧率、缺失、冲突、样本范围、曝光、机型别名、旁车与缓存指纹。200 个空视频占位文件的目录枚举实测约 0.030 秒，不含解码、解析或 GUI。macOS 构建及启动结果以 Actions 为准，界面交互和不同系统版本仍需人工验证。
+
+项目源码适用 [Apache 2.0](LICENSE)。[ExifTool](https://exiftool.org/) © Phil Harvey 按独立的 [Artistic License](Artistic) 分发。
