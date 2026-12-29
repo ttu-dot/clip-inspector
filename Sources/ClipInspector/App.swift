@@ -264,14 +264,32 @@
       }
     }
   }
+  func ink(_ rgb: Int) -> NSColor {
+    NSColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+            blue: CGFloat(rgb & 255) / 255, alpha: 1)
+  }
+  final class FileRow: NSTableRowView {
+    var odd = false
+    var dark: Bool { effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+    override func drawBackground(in dirtyRect: NSRect) {
+      ink(dark ? (odd ? 0x282b32 : 0x202228) : (odd ? 0xeff2f7 : 0xffffff)).setFill()
+      NSBezierPath(rect: bounds).fill()
+    }
+    override func drawSelection(in dirtyRect: NSRect) {
+      ink(dark ? 0x365677 : 0xb7cde9).setFill()
+      NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: 4, yRadius: 4).fill()
+    }
+  }
   @MainActor struct GridView: NSViewRepresentable {
+    @Environment(\.colorScheme) var scheme
     @ObservedObject var model: Browser
     func makeCoordinator() -> Coordinator { Coordinator(model) }
     func makeNSView(context: Context) -> NSScrollView {
       let scroll = NSScrollView()
       let table = NSTableView()
       table.columnAutoresizingStyle = .noColumnAutoresizing
-      table.usesAlternatingRowBackgroundColors = true
+      table.usesAlternatingRowBackgroundColors = false
       table.allowsColumnReordering = true
       table.allowsColumnResizing = true
       let menu = NSMenu()
@@ -309,7 +327,13 @@
       scroll.hasHorizontalScroller = true
       return scroll
     }
-    func updateNSView(_ scroll: NSScrollView, context: Context) { context.coordinator.reload() }
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+      let dark = scheme == .dark
+      scroll.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+      scroll.backgroundColor = ink(dark ? 0x202228 : 0xffffff)
+      context.coordinator.table?.backgroundColor = scroll.backgroundColor
+      context.coordinator.reload()
+    }
     @MainActor class Coordinator: NSObject, NSTableViewDelegate, NSTableViewDataSource {
       let model: Browser
       weak var table: NSTableView?
@@ -351,6 +375,11 @@
         if !updating, let i = table?.selectedRow, data.indices.contains(i) {
           model.selection = data[i].id
         }
+      }
+      func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        let view = FileRow()
+        view.odd = row % 2 == 1
+        return view
       }
       func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView?
       {

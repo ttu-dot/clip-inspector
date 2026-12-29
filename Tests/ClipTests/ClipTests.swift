@@ -125,6 +125,7 @@ final class ClipTests: XCTestCase {
       0x81, 0x0b, 0, 2, 1,144,
       0x81, 0x0d, 0, 1, 0
     ]
+    fields += [0x32,0x10,0,16,6,14,43,52,4,1,1,6,14,6,4,1,1,1,5,8]
     if let k = temperature { fields += [0x81,0x0e,0,2,UInt8(k >> 8),UInt8(k & 255)] }
     var bytes: [UInt8] = [0,28] + Array(repeating: 0, count: 26)
     bytes += [6,14,43,52,2,83,1,1,12,2,1,1,2,1,0,0,131,0,0,UInt8(fields.count)]
@@ -150,6 +151,24 @@ final class ClipTests: XCTestCase {
     return header + box("mdat", sample + sample) + box("moov", track)
   }
 
+  func testCaptureCurve() throws {
+    var bytes = packet(nil)
+    let packet = try XCTUnwrap(RTMD.parse(bytes))
+    var c = sample(["Codec:TransferCharacteristics":"BT.709","XML:PictureProfile":"PP7"])
+    XCTAssertEqual(c["Gamma"], "—")
+    for i in 0..<2 { c.applyPacket(i, packet) }
+    c.normalize()
+    XCTAssertEqual(c["Gamma"], "S-Log2")
+    XCTAssertTrue(c.fields["Gamma"]?.source.contains("×2") == true)
+    bytes[bytes.count - 8] ^= 1
+    var other = sample([:])
+    other.applyPacket(0, try XCTUnwrap(RTMD.parse(bytes)))
+    other.normalize()
+    XCTAssertEqual(other["Gamma"], "—")
+    XCTAssertTrue(other.raw.keys.contains { $0.hasSuffix("CaptureGammaUL") })
+    XCTAssertEqual(sample(["XML:GammaEquation":"S-Log3"])["Gamma"], "S-Log3")
+    XCTAssertEqual(equation("060e2b34.0401010d.04010101.010b0000"), "HLG")
+  }
   func testRTMD() throws {
     XCTAssertNil(RTMD.parse(packet(nil))?.kelvin)
     XCTAssertNil(RTMD.parse(packet(65535))?.kelvin)
@@ -171,6 +190,27 @@ final class ClipTests: XCTestCase {
   }
 
   #if os(macOS)
+  @MainActor func testTableAppearance() async throws {
+    _ = NSApplication.shared
+    let browser = Browser()
+    func find(_ view: NSView) -> NSTableView? {
+      if let t = view as? NSTableView { return t }
+      for child in view.subviews { if let t = find(child) { return t } }
+      return nil
+    }
+    XCTAssertNil(Finish.system.scheme)
+    for finish in [Finish.silver, Finish.graphite] {
+      let host = NSHostingView(rootView: GridView(model: browser)
+        .environment(\.colorScheme, try XCTUnwrap(finish.scheme)))
+      host.frame = NSRect(x: 0, y: 0, width: 640, height: 320)
+      host.layoutSubtreeIfNeeded()
+      let table = try XCTUnwrap(find(host))
+      XCTAssertEqual(table.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]),
+                     finish == .silver ? .aqua : .darkAqua)
+      let color = try XCTUnwrap(table.backgroundColor.usingColorSpace(.sRGB))
+      XCTAssertEqual(color.redComponent > 0.5, finish == .silver)
+    }
+  }
   @MainActor func testAutomaticReadAndNavigation() async throws {
     let keys = ["favorites", "recent", "tool"]
     let saved = keys.map { defaults.object(forKey: $0) }
@@ -207,6 +247,7 @@ final class ClipTests: XCTestCase {
       }
       print("Synthetic selection", m.current?.id.lastPathComponent ?? "-", m.current?.status ?? "-", m.rows.map { $0.status })
       XCTAssertEqual(m.current?["快门"], "1/125 s")
+      XCTAssertEqual(m.current?["Gamma"], "S-Log2")
       XCTAssertEqual(m.current?["ISO"], "400")
       XCTAssertEqual(m.current?["色温"], "\(k) K")
       XCTAssertEqual(m.navigation.selected, dir.path)

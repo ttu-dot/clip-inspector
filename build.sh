@@ -51,12 +51,14 @@ test "$(/usr/bin/perl "$copy/Contents/Resources/ExifTool/exiftool" -config '' -v
 /usr/bin/perl "$copy/Contents/Resources/ExifTool/exiftool" -config '' -j -ee "$copy/Contents/Info.plist" >/dev/null
 if [[ "${CI:-}" == true ]]; then
  mkdir "$tmp/empty"
+ for theme in silver graphite; do
  for mode in NO YES; do
-   open -n "$copy" --args -launchMode custom -customPath "$tmp/empty" -icons "$mode"
+   open -n "$copy" --args -launchMode custom -customPath "$tmp/empty" -icons "$mode" -theme "$theme"
    sleep 5
    pid=$(pgrep -x ClipInspector | head -1)
    kill -0 "$pid"
    kill "$pid"
    sleep 1
+ done
  done
 fi

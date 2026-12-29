@@ -146,7 +146,7 @@ struct Engine: Sendable {
     async throws -> Clip
   {
     let u = input.url
-    let key = input.fingerprint + engine.path + version + "map6"
+    let key = input.fingerprint + engine.path + version + "map7"
     let file = cache.appendingPathComponent(
       SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined())
     let prior = (try? Data(contentsOf: file)).flatMap {
@@ -213,7 +213,7 @@ struct Engine: Sendable {
     }
     try Task.checkCancellation()
     c.normalize()
-    if !c.status.contains("失败") && key == input.fingerprint + engine.path + version + "map6" {
+    if !c.status.contains("失败") && key == input.fingerprint + engine.path + version + "map7" {
       try? fm.createDirectory(at: cache, withIntermediateDirectories: true)
       try? JSONEncoder().encode(c).write(to: file, options: .atomic)
     }
@@ -237,6 +237,7 @@ func startupScan(_ requested: URL, fallback: URL) throws -> (URL, [URL], [Input]
 // arbitrary image bytes for a two-byte tag. Accept only the camera local set.
 enum RTMD {
   struct Packet {
+    var gammaUL: String?
     var kelvin: Int?
     var wbMode: Int?
     var preset: Int?
@@ -271,6 +272,8 @@ enum RTMD {
         i += 4
         guard i + length <= end else { return nil }
         switch (group, tag, length) {
+        case (0x0201, 0x3210, 16):
+          result.gammaUL = bytes[i..<(i+16)].map { String(format: "%02x", $0) }.joined()
         case (0x0201, 0x810e, 2):
           let k = word(i)
           // SMPTE RDD 18:2021 §5.4.20: big-endian UInt16 with MSB clear.
@@ -384,6 +387,10 @@ enum RTMD {
 extension Clip {
   mutating func applyPacket(_ i: Int, _ packet: RTMD.Packet) {
     let prefix = "RTMD:Doc\(i+1):"
+    if let ul = packet.gammaUL {
+      raw[prefix + "0x3210:CaptureGammaUL"] = ul
+      raw[prefix + "0x3210:CaptureGammaEquation"] = captureCurves[ul]
+    }
     if let k = packet.kelvin { raw[prefix + "0x810E:ColorTemperature"] = String(k) }
     if let iso = packet.iso { raw[prefix + "0x810B:ISO"] = String(iso) }
     if let t = packet.exposure { raw[prefix + "0x8109:ExposureTime"] = t }

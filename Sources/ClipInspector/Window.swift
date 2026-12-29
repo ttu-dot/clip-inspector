@@ -1,6 +1,34 @@
 #if os(macOS)
   import SwiftUI
 
+  enum Finish: String {
+    case system, silver, graphite
+    var scheme: ColorScheme? {
+      switch self {
+      case .system: return nil
+      case .silver: return .light
+      case .graphite: return .dark
+      }
+    }
+  }
+  struct MetalBar: View {
+    @Environment(\.colorScheme) var scheme
+    var body: some View {
+      let dark = scheme == .dark
+      LinearGradient(colors: dark ? [Color(nsColor: ink(0x535762)), Color(nsColor: ink(0x333740))]
+        : [Color(nsColor: ink(0xf4f5f8)), Color(nsColor: ink(0xcbd0da))],
+        startPoint: .top, endPoint: .bottom)
+        .overlay {
+          Canvas { context, size in
+            for y in stride(from: CGFloat(0), to: size.height, by: 2) {
+              context.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 0.5)),
+                           with: .color(.white.opacity(0.055)))
+            }
+          }.allowsHitTesting(false)
+        }
+    }
+  }
+
   @MainActor struct Detail: View {
     @ObservedObject var model: Browser
     let clip: Clip
@@ -31,7 +59,7 @@
         }.pickerStyle(.segmented).labelsHidden()
         if all { TextField("搜索来源、标签、值", text: $filter) }
         ScrollView {
-          LazyVStack(alignment: .leading, spacing: 10) {
+          LazyVStack(alignment: .leading, spacing: 5) {
             if all {
               ForEach(
                 clip.raw.keys.sorted().filter {
@@ -39,13 +67,13 @@
                     || ($0 + " " + (clip.raw[$0] ?? "")).localizedCaseInsensitiveContains(filter)
                 }, id: \.self
               ) { key in
-                field(key, clip.raw[key] ?? "", "")
+                field(key, clip.raw[key] ?? "")
               }
             } else {
               ForEach(groups.indices, id: \.self) { i in
                 DisclosureGroup(groups[i].0, isExpanded: binding(i)) {
                   ForEach(groups[i].1, id: \.self) { key in
-                    field(key, clip[key], clip.fields[key]?.source ?? "")
+                    field(key, clip[key])
                   }
                 }
                 Divider()
@@ -60,15 +88,15 @@
         get: { !collapsed.contains(i) },
         set: { if $0 { collapsed.remove(i) } else { collapsed.insert(i) } })
     }
-    func field(_ k: String, _ v: String, _ s: String) -> some View {
-      VStack(alignment: .leading) {
-        Text(k).font(.caption).foregroundStyle(.secondary)
-        Text(v).monospacedDigit()
-        if !s.isEmpty {
-          DisclosureGroup("来源") { Text(s).textSelection(.enabled) }
-            .font(.caption2).foregroundStyle(.secondary)
-        }
-      }.frame(maxWidth: .infinity, alignment: .leading).contextMenu {
+    func field(_ k: String, _ v: String) -> some View {
+      VStack(spacing: 4) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          Text(verbatim: k).foregroundStyle(.secondary)
+            .frame(width: all ? 120 : 94, alignment: .leading)
+          Text(verbatim: v).monospacedDigit().frame(maxWidth: .infinity, alignment: .leading)
+        }.font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+        Divider()
+      }.contextMenu {
         Button("复制值") { copyText(v) }
       }
     }
@@ -206,7 +234,7 @@
                   Button("下移") { move(path, 1) }
                 }
               }.onMove { from, to in tree.favorites.move(fromOffsets: from, toOffset: to) }
-            }.listStyle(.sidebar).frame(height: min(175, CGFloat(tree.favorites.count) * 34 + 20))
+            }.listStyle(.sidebar).scrollContentBackground(.hidden).frame(height: min(175, CGFloat(tree.favorites.count) * 34 + 20))
           }
         }
         .background(targeting ? Color.accentColor.opacity(0.16) : .clear)
@@ -218,7 +246,7 @@
         } isTargeted: { targeting = $0 }
         Divider()
         ScrollViewReader { proxy in
-          List { Section("文件夹") { branch("/") } }.listStyle(.sidebar)
+          List { Section("文件夹") { branch("/") } }.listStyle(.sidebar).scrollContentBackground(.hidden)
             .onChange(of: tree.selected, initial: true) {
               let path = tree.selected
               DispatchQueue.main.async { proxy.scrollTo(path, anchor: .center) }
@@ -239,11 +267,15 @@
   }
 
   @MainActor struct WindowView: View {
+    @Environment(\.colorScheme) var scheme
+    var dark: Bool { scheme == .dark }
     @ObservedObject var m: Browser
     var body: some View {
+      VStack(spacing: 0) {
       HSplitView {
         Sidebar(tree: m.navigation, browser: m)
           .frame(minWidth: 150, idealWidth: 225, maxWidth: 440, maxHeight: .infinity)
+          .background(Color(nsColor: ink(dark ? 0x292c33 : 0xe3e8f0)))
         VStack(alignment: .leading) {
           ZStack {
             if m.icons { Icons(model: m).id(m.generation) }
@@ -251,6 +283,7 @@
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
           Text(m.message).foregroundStyle(.secondary).padding(.horizontal).padding(.bottom, 6)
         }.frame(minWidth: 320, idealWidth: 670, maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: ink(dark ? 0x202228 : 0xffffff)))
         ZStack(alignment: .topLeading) {
           if let c = m.current {
             Detail(model: m, clip: c)
@@ -258,20 +291,29 @@
             ContentUnavailableView("选择视频", systemImage: "film")
           }
         }.frame(minWidth: 290, idealWidth: 340, maxWidth: 650, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color(nsColor: ink(dark ? 0x191b20 : 0xf1f3f7)))
       }
-      .frame(minWidth: 840, maxWidth: .infinity, minHeight: 540, maxHeight: .infinity)
-      .toolbar {
+      }
+      .safeAreaInset(edge: .top, spacing: 0) {
+        HStack(spacing: 16) {
         Button("打开", systemImage: "folder.badge.plus", action: m.choose)
         Button("返回", systemImage: "chevron.left") { m.go(true) }.disabled(m.back.isEmpty)
         Button("前进", systemImage: "chevron.right") { m.go(false) }.disabled(m.forward.isEmpty)
         Button("刷新", systemImage: "arrow.clockwise", action: m.refresh)
+        Spacer()
         Picker("显示方式", selection: $m.icons) {
           Image(systemName: "list.bullet").tag(false).help("列表")
           Image(systemName: "square.grid.2x2").tag(true).help("图标")
         }.pickerStyle(.segmented).labelsHidden().frame(width: 86)
+        Spacer()
         TextField("搜索文件、机型或元数据", text: $m.query).frame(width: 215)
         SettingsLink { Image(systemName: "gearshape") }
+        }.labelStyle(.iconOnly).buttonStyle(.borderless)
+          .padding(.horizontal, 22).frame(maxWidth: .infinity, minHeight: 44)
+          .background(MetalBar()).overlay(alignment: .bottom) { Divider() }
       }
+      .tint(Color(nsColor: ink(dark ? 0x86b2e1 : 0x466e9e)))
+      .frame(minWidth: 840, maxWidth: .infinity, minHeight: 540, maxHeight: .infinity)
       .dropDestination(for: URL.self) { items, _ in
         guard let u = items.first, u.isFileURL else { return false }
         m.open(u)
@@ -283,11 +325,13 @@
   }
   @main @MainActor struct Inspector: App {
     @StateObject private var m = Browser()
+    @AppStorage("theme") var theme = Finish.system.rawValue
+    var scheme: ColorScheme? { Finish(rawValue: theme)?.scheme }
     @AppStorage("launchMode") var launchMode = "last"
     @AppStorage("customPath") var customPath = ""
     @AppStorage("tool") var tool = ""
     var body: some Scene {
-      Window("Clip Inspector", id: "inspector") { WindowView(m: m) }
+      Window("Clip Inspector", id: "inspector") { WindowView(m: m).preferredColorScheme(scheme) }
         .defaultSize(width: 1240, height: 770)
         .commands {
           CommandGroup(replacing: .newItem) {
@@ -299,6 +343,11 @@
         }
       Settings {
         Form {
+          Picker("外观", selection: $theme) {
+            Text("跟随系统").tag("system")
+            Text("浅色 · Silver").tag("silver")
+            Text("深色 · Graphite").tag("graphite")
+          }
           Picker("启动时打开", selection: $launchMode) {
             Text("上次打开的目录").tag("last")
             Text("应用所在目录").tag("app")
@@ -335,7 +384,7 @@
             m.recent = []
             defaults.removeObject(forKey: "recent")
           }
-        }.padding().frame(width: 430)
+        }.padding().frame(width: 430).preferredColorScheme(scheme)
       }
     }
   }

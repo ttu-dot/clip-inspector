@@ -22,7 +22,7 @@ let aliases = [
   "回放 fps": "VideoFrameRate NominalFPS", "快门": "ExposureTime ShutterSpeed",
   "ISO": "ISO ISOSetting ISOSpeedRatings", "光圈": "FNumber Aperture", "焦距": "FocalLength",
   "曝光补偿": "ExposureCompensation", "白平衡": "WhiteBalance", "色温": "ColorTemperature ColorTemperatureSetting WhiteBalanceKelvin",
-  "Gamma": "CaptureGammaEquation GammaEquation PictureProfile", "时长": "Seconds Duration",
+  "Gamma": "CaptureGammaEquation GammaEquation", "时长": "Seconds Duration",
   "编码": "VideoFormatVideoFrameVideoCodec CompressorID Codec", "Profile": "AVCProfile VideoProfile",
   "码率": "VideoAvgBitrate VideoBitrate",
   "位深": "BitDepthLuma BitsPerComponent", "色度": "ChromaFormat ChromaSubsampling",
@@ -61,6 +61,7 @@ struct Clip: Identifiable, Codable {
       guard let tag = k.components(separatedBy: ":").last, let v = raw[k],
         !["", "unknown", "-", "n/a"].contains(v.lowercased())
       else { continue }
+      if ["GammaEquation", "CaptureGammaEquation"].contains(tag), equation(v) == nil { continue }
       index[tag, default: []].append(k)
     }
     for field in groups.flatMap({ $0.1 }) {
@@ -80,7 +81,7 @@ struct Clip: Identifiable, Codable {
         }
       }
       guard let first = order.first, let keys = buckets[first] else { continue }
-      let values = keys.compactMap { raw[$0] }
+      let values = keys.compactMap { field == "Gamma" ? equation(raw[$0]!) : raw[$0] }
       let nums = values.compactMap(number)
       var label = values[0]
       func format(_ n: Double) -> String {
@@ -115,7 +116,7 @@ struct Clip: Identifiable, Codable {
           return buckets[b]!.contains { k in
             let v = raw[k]!
             if numeric, let n = number(v) { return !nums.contains { abs($0 - n) < 0.00001 } }
-            return !values.contains(v)
+            return !values.contains(field == "Gamma" ? equation(v) ?? v : v)
           }
         } || (!timed && Set(values).count > 1)
       fields[field] = Value(
@@ -141,17 +142,44 @@ struct Clip: Identifiable, Codable {
       separator: "\n")
   }
 }
+// Full labels only. The last four bytes alone do not identify the registry.
+let captureCurves = [
+  "060e2b34040101060e06040101010501": "S-Log",
+  "060e2b34040101060e06040101010508": "S-Log2",
+  "060e2b34040101010401010101020000": "BT.709",
+  "060e2b34040101060401010101060000": "Linear",
+  "060e2b340401010d04010101010a0000": "PQ",
+  "060e2b340401010d04010101010b0000": "HLG",
+]
+func equation(_ value: String) -> String? {
+  let v = value.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+  let hex = v.replacingOccurrences(of: "urn:smpte:ul:", with: "").filter { !" .-".contains($0) }
+  if let curve = captureCurves[hex] { return curve }
+  return ["slog":"S-Log", "slog2":"S-Log2", "slog3":"S-Log3", "bt709":"BT.709",
+          "rec709":"BT.709", "hlg":"HLG", "pq":"PQ", "linear":"Linear"][hex]
+}
 final class SideXML: NSObject, XMLParserDelegate {
   var tags = [String: String]()
+  var buffer = ""
+  func parser(_ parser: XMLParser, foundCharacters string: String) { buffer += string }
+  func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+    let key = String(name.split(separator: ":").last ?? "")
+    if ["CaptureGammaEquation","GammaEquation"].contains(key), !buffer.isEmpty {
+      tags["XML旁车:\(tags.count):\(key)"] = buffer
+    }
+    buffer = ""
+  }
   func parser(
     _ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
     qualifiedName: String?, attributes a: [String: String] = [:]
   ) {
+    buffer = ""
     for (key, val) in a {
       let tag =
         [
           "Device.modelName": "DeviceModelName", "Device.manufacturer": "DeviceManufacturer",
           "VideoFrame.captureFps": "VideoFormatVideoFrameCaptureFps",
+          "GammaEquation.value":"GammaEquation", "CaptureGammaEquation.value":"CaptureGammaEquation",
           "CreationDate.value": "CreationDate",
         ][name + "." + key] ?? name + "." + key
       tags["XML旁车:\(tags.count):\(tag)"] = val

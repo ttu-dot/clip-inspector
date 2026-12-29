@@ -25,10 +25,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view v0.1.2 >/dev/null 2>&1; then exit 0; fi
-          gh release create v0.1.2 dist/ClipInspector-universal.zip dist/SHA256SUMS --target "$GITHUB_SHA" --title 'Clip Inspector 0.1.2' --notes 'macOS 14+ · Apple Silicon / Intel · 下载 ClipInspector-universal.zip。自动读取拍摄数据，支持收藏夹、目录树和 Sony RTMD 色温标签。内含 ExifTool，使用系统 Perl。临时签名，未经 Apple 公证。请核对 SHA256SUMS 并阅读 README 的首次打开说明。'
+          if gh release view v0.1.3 >/dev/null 2>&1; then exit 0; fi
+          gh release create v0.1.3 dist/ClipInspector-universal.zip dist/SHA256SUMS --target "$GITHUB_SHA" --title 'Clip Inspector 0.1.3' --notes 'macOS 14+ · Apple Silicon / Intel · 下载 ClipInspector-universal.zip。新增 Silver 和 Graphite 外观、紧凑双列详情和 Sony RTMD 拍摄 Gamma 读取。内含 ExifTool，使用系统 Perl。临时签名，未经 Apple 公证。请核对 SHA256SUMS 并阅读 README 的首次打开说明。'
           mkdir verify
-          gh release download v0.1.2 -D verify
+          gh release download v0.1.3 -D verify
           cd verify
           cmp SHA256SUMS ../dist/SHA256SUMS
           shasum -a 256 -c SHA256SUMS
