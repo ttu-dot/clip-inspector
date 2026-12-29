@@ -8,7 +8,7 @@ permissions:
 jobs:
   build:
     if: github.repository == 'ttu-dot/clip-inspector' && github.event.repository.private == false
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     permissions:
       contents: write
@@ -16,6 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - run: /usr/bin/perl -v && xcodebuild -version
       - run: swift test
       - run: bash build.sh
       - name: Publish first verified build
