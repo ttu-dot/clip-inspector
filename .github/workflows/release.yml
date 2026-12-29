@@ -17,21 +17,31 @@ jobs:
         with:
           persist-credentials: false
       - run: /usr/bin/perl -v && xcodebuild -version
-      - run: swift test
-      - run: bash build.sh
+      - name: Run XCTest, package and launch both modes
+        run: bash build.sh
       - name: Publish verified build
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view v0.1.1 >/dev/null 2>&1; then exit 0; fi
-          gh release create v0.1.1 dist/ClipInspector-universal.zip dist/SHA256SUMS --target "$GITHUB_SHA" --title 'Clip Inspector 0.1.1' --notes 'macOS 14+ · Apple Silicon / Intel · 下载 ClipInspector-universal.zip。新增启动路径、列表与图标模式及应用图标。移除播放并简化时序数据显示。内含 ExifTool，使用系统 Perl。临时签名，未经 Apple 公证。请核对 SHA256SUMS 并阅读 README 的首次打开说明。'
+          if gh release view v0.1.2 >/dev/null 2>&1; then exit 0; fi
+          gh release create v0.1.2 dist/ClipInspector-universal.zip dist/SHA256SUMS --target "$GITHUB_SHA" --title 'Clip Inspector 0.1.2' --notes 'macOS 14+ · Apple Silicon / Intel · 下载 ClipInspector-universal.zip。自动读取拍摄数据，支持收藏夹、目录树和 Sony RTMD 色温标签。内含 ExifTool，使用系统 Perl。临时签名，未经 Apple 公证。请核对 SHA256SUMS 并阅读 README 的首次打开说明。'
           mkdir verify
-          gh release download v0.1.1 -D verify
+          gh release download v0.1.2 -D verify
           cd verify
           cmp SHA256SUMS ../dist/SHA256SUMS
           shasum -a 256 -c SHA256SUMS
           ditto -x -k ClipInspector-universal.zip .
           test -x 'Clip Inspector.app/Contents/MacOS/ClipInspector'
           codesign --verify --deep --strict 'Clip Inspector.app'
+
+  compatibility:
+    if: github.repository == 'ttu-dot/clip-inspector' && github.event.repository.private == false
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash build.sh

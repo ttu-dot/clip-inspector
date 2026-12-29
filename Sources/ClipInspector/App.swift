@@ -6,12 +6,106 @@
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(s, forType: .string)
   }
+  @MainActor final class FolderTree: ObservableObject {
+    @Published var favorites = defaults.stringArray(forKey: "favorites") ?? [] {
+      didSet { defaults.set(favorites, forKey: "favorites") }
+    }
+    @Published private(set) var expanded: Set<String> = []
+    @Published private(set) var children: [String: [String]] = [:]
+    @Published private(set) var errors: [String: String] = [:]
+    @Published private(set) var selected = ""
+    private var loading: [String: Task<Void, Never>] = [:]
+
+    func add(_ urls: [URL]) async {
+      let valid = await Task.detached {
+        urls.compactMap { url -> String? in
+          guard url.isFileURL else { return nil }
+          let dir = url.resolvingSymlinksInPath()
+          guard (try? dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { return nil }
+          return dir.standardizedFileURL.path
+        }
+      }.value
+      for path in valid where !favorites.contains(path) { favorites.append(path) }
+    }
+
+    func remove(_ path: String) { favorites.removeAll { $0 == path } }
+
+    func toggle(_ path: String) {
+      if expanded.remove(path) != nil { return }
+      expanded.insert(path)
+      load(path, force: true)
+    }
+
+    func reveal(_ dir: URL, children sub: [URL]) {
+      let path = dir.standardizedFileURL.path
+      loading.removeValue(forKey: path)?.cancel()
+      children[path] = sub.map(\.path)
+      if path == "/", children[path]?.contains("/Volumes") != true { children[path]?.append("/Volumes") }
+      errors[path] = nil
+      var cursor = URL(fileURLWithPath: path, isDirectory: true)
+      while cursor.path != "/" {
+        let child = cursor.path
+        cursor.deleteLastPathComponent()
+        let parent = cursor.path
+        expanded.insert(parent)
+        if children[parent] == nil { load(parent) }
+        if children[parent]?.contains(child) != true { children[parent, default: []].append(child) }
+      }
+      expanded.insert(path)
+      selected = path
+    }
+
+    private func load(_ path: String, force: Bool = false) {
+      guard loading[path] == nil, force || children[path] == nil else { return }
+      loading[path] = Task {
+        let result = await Task.detached(priority: .utility) { () -> Result<[String], Error> in
+          Result {
+            let u = URL(fileURLWithPath: path, isDirectory: true)
+            let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey]
+            let entries = try fm.contentsOfDirectory(at: u, includingPropertiesForKeys: Array(keys),
+              options: [.skipsHiddenFiles])
+            var paths = entries.compactMap { item -> String? in
+              guard let values = try? item.resourceValues(forKeys: keys),
+                values.isDirectory == true, values.isSymbolicLink != true, values.isPackage != true
+              else { return nil }
+              return item.path
+            }
+            if path == "/", !paths.contains("/Volumes") { paths.append("/Volumes") }
+            return paths.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+          }
+        }.value
+        guard !Task.isCancelled else { return }
+        loading[path] = nil
+        switch result {
+        case .success(var paths):
+          let prefix = path == "/" ? "/" : path + "/"
+          if selected.hasPrefix(prefix), let name = selected.dropFirst(prefix.count).split(separator: "/").first {
+            let active = prefix + String(name)
+            if !paths.contains(active) { paths.append(active) }
+          }
+          children[path] = paths
+          errors[path] = nil
+        case .failure(let error): errors[path] = error.localizedDescription
+        }
+      }
+    }
+  }
+
   @MainActor final class Browser: ObservableObject {
     @Published var folder: URL?
     @Published var recent = defaults.stringArray(forKey: "recent") ?? []
-    @Published var dirs: [URL] = []
+    let navigation = FolderTree()
+    private var pending = [Int]()
+    private var jobs: [Int: Task<Void, Never>] = [:]
+    private var urgent: Int?
+    private var completed = 0
+    private var bypass = false
+    private var reading = false
+    private var indices = [URL:Int]()
     @Published var rows: [Clip] = []
-    @Published var selection: URL?
+    @Published var selection: URL? {
+      didSet { if selection != oldValue { schedule() } }
+    }
     @Published var query = ""
     @Published var message = "打开文件夹，或把视频拖到这里"
     @Published var version = ""
@@ -21,8 +115,8 @@
     @Published var generation = UUID()
     @Published var back: [URL] = []
     @Published var forward: [URL] = []
-    var work: Task<Void, Never>?, extra: Task<Void, Never>?
-    var inputs = [URL: Input]()
+    var work: Task<Void, Never>?
+    private var items = [Input]()
     var engine: Engine { Engine(custom: defaults.string(forKey: "tool") ?? "") }
     var current: Clip? { rows.first { $0.id == selection } }
     func choose() {
@@ -39,14 +133,12 @@
     }
     func open(_ url: URL, history: Bool = true, force: Bool = false, fallback: URL? = nil) {
       guard url.isFileURL else { return }
-      work?.cancel()
-      extra?.cancel()
-      extra = nil
-      generation = UUID()
+      cancel()
+      bypass = force
       selection = nil
       rows = []
-      dirs = []
-      inputs = [:]
+      indices = [:]
+      items = []
       query = ""
       message = "正在扫描…"
       work = Task {
@@ -55,8 +147,9 @@
           let dir =
             try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
             ? url : url.deletingLastPathComponent()
-          let result = try scan(dir)
-          return (dir, result.0, result.1)
+          let resolved = dir.resolvingSymlinksInPath()
+          let result = try scan(resolved)
+          return (resolved, result.0, result.1)
         }
         do {
           let (dir, sub, list) = try await withTaskCancellationHandler(
@@ -67,47 +160,22 @@
             forward = []
           }
           folder = dir
-          dirs = sub
+          navigation.reveal(dir, children: sub)
           recent = [dir.path] + Array(recent.filter { $0 != dir.path }.prefix(9))
           defaults.set(recent, forKey: "recent")
-          inputs = Dictionary(uniqueKeysWithValues: list.map { ($0.url, $0) })
+          items = list
+          indices = Dictionary(uniqueKeysWithValues: list.indices.map { (list[$0].url, $0) })
           rows = list.map { Clip(id: $0.url) }
           selection = list.first { $0.url.path == url.path }?.url ?? list.first?.url
           message = list.isEmpty ? "没有支持的视频文件" : "正在读取…"
           let v = await check()
-          let e = engine
           try Task.checkCancellation()
           version = v
-          var todo = Array(list.indices)
-          await withTaskGroup(of: (Int, Clip).self) { tasks in
-            var active = 0
-            var done = 0
-            while !Task.isCancelled && (!todo.isEmpty || active > 0) {
-              while active < 2 && !todo.isEmpty {
-                let i = todo.remove(at: todo.firstIndex { list[$0].url == selection } ?? 0)
-                rows[i].status = "读取中…"
-                active += 1
-                tasks.addTask {
-                  do {
-                    return (
-                      i,
-                      try await readClip(list[i], engine: e, version: v, deep: false, force: force)
-                    )
-                  } catch {
-                    return (
-                      i, Clip(id: list[i].url, status: "读取失败 · " + error.localizedDescription)
-                    )
-                  }
-                }
-              }
-              guard let (i, c) = await tasks.next(), !Task.isCancelled else { break }
-              rows[i] = c
-              active -= 1
-              done += 1
-              message = "已处理 \(done) / \(list.count)"
-            }
-          }
-        } catch { if !Task.isCancelled { message = error.localizedDescription } }
+          pending = Array(list.indices.reversed())
+          completed = 0
+          reading = true
+          schedule()
+        } catch { if !Task.isCancelled { folder = nil; message = error.localizedDescription } }
       }
     }
     func refresh() { if let folder { open(folder, history: false, force: true) } }
@@ -121,20 +189,54 @@
         open(u, history: false)
       }
     }
-    func inspect() {
-      guard let id = selection, let input = inputs[id],
-        let i = rows.firstIndex(where: { $0.id == id }), extra == nil
-      else { return }
-      rows[i].status = "深度读取中…"
-      extra = Task {
+    func cancel() {
+      work?.cancel()
+      work = nil
+      generation = UUID()
+      reading = false
+      jobs.values.forEach { $0.cancel() }
+      jobs.removeAll()
+      pending.removeAll()
+      urgent = nil
+    }
+
+    // Reserve a third slot for a selection change while both workers are busy.
+    private func schedule() {
+      guard reading else { return }
+      if let selected = selection, let i = indices[selected], let p = pending.firstIndex(of: i) {
+        pending.remove(at: p)
+        if jobs.count >= 3, let old = urgent {
+          jobs.removeValue(forKey: old)?.cancel()
+          rows[old].status = "等待读取"
+          pending.append(old)
+          urgent = nil
+        }
+        if jobs.count >= 2 { urgent = i }
+        launch(i, priority: .userInitiated)
+      }
+      while jobs.count < 2, let i = pending.popLast() { launch(i, priority: .utility) }
+    }
+
+    private func launch(_ i: Int, priority: TaskPriority) {
+      let token = generation, input = items[i], e = engine, v = version, force = bypass
+      rows[i].status = "自动读取中…"
+      jobs[i] = Task(priority: priority) {
+        let result: Clip
         do {
-          let c = try await readClip(
-            input, engine: engine, version: version, deep: true, force: true)
-          if !Task.isCancelled { rows[i] = c }
-        } catch { if !Task.isCancelled { rows[i].status = error.localizedDescription } }
-        if !Task.isCancelled { extra = nil }
+          result = try await readClip(input, engine: e, version: v, deep: true, force: force)
+        } catch {
+          result = Clip(id: input.url, status: "读取失败 · " + error.localizedDescription)
+        }
+        guard !Task.isCancelled, generation == token else { return }
+        rows[i] = result
+        jobs[i] = nil
+        if urgent == i { urgent = nil }
+        completed += 1
+        message = "已处理 \(completed) / \(items.count)"
+        schedule()
       }
     }
+
     func start() {
       guard work == nil else { return }
       let app = Bundle.main.bundleURL.deletingLastPathComponent()

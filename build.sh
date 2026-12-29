@@ -13,6 +13,9 @@ curl --retry 3 -fsSL https://cpan.metacpan.org/authors/id/E/EX/EXIFTOOL/Image-Ex
 echo "885afd06c4efcc60d1df703cc88ba7ddc3bb6fed854cfbaa9e6cd72adfbe8da9  $tmp/et.tar.gz" | shasum -a 256 -c -
 tar -xzf "$tmp/et.tar.gz" -C "$tmp"
 src="$tmp/Image-ExifTool-13.30"
+if [[ "${CI:-}" == true ]]; then
+ CLIP_TEST_TOOL="$src/exiftool" swift test
+fi
 cp -R "$src/exiftool" "$src/lib" "$src/README" Artistic "$et/"
 cp "$tmp/et.tar.gz" "$et/source.tar.gz"
 cp LICENSE "$root/Resources/"

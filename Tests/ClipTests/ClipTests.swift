@@ -117,4 +117,105 @@ final class ClipTests: XCTestCase {
     XCTAssertEqual(m.visible("相机型号", ascending: true).first?["相机型号"], "A")
   }
   #endif
+
+  // Synthetic camera local set. No camera media or identifiers are used.
+  func packet(_ temperature: Int?) -> [UInt8] {
+    var fields: [UInt8] = [
+      0x81, 0x09, 0, 8, 0,0,0,1, 0,0,0,125,
+      0x81, 0x0b, 0, 2, 1,144,
+      0x81, 0x0d, 0, 1, 0
+    ]
+    if let k = temperature { fields += [0x81,0x0e,0,2,UInt8(k >> 8),UInt8(k & 255)] }
+    var bytes: [UInt8] = [0,28] + Array(repeating: 0, count: 26)
+    bytes += [6,14,43,52,2,83,1,1,12,2,1,1,2,1,0,0,131,0,0,UInt8(fields.count)]
+    return bytes + fields
+  }
+
+  func movie(_ kelvin: Int) -> Data {
+    func be(_ x: Int) -> Data {
+      var v = UInt32(x).bigEndian
+      return withUnsafeBytes(of: &v) { Data($0) }
+    }
+    func box(_ name: String, _ value: Data) -> Data {
+      be(value.count + 8) + Data(name.utf8) + value
+    }
+    let sample = Data(packet(kelvin))
+    let header = box("ftyp", Data("isom0000isom".utf8))
+    let desc = box("stsd", be(0) + be(1) + box("rtmd", be(0)+be(1)))
+    let size = box("stsz", be(0)+be(sample.count)+be(2))
+    let offset = box("stco", be(0)+be(1)+be(header.count+8))
+    let chunks = box("stsc", be(0)+be(1)+be(1)+be(2)+be(1))
+    let table = box("stbl", desc + size + offset + chunks)
+    let track = box("trak", box("mdia", box("minf", table)))
+    return header + box("mdat", sample + sample) + box("moov", track)
+  }
+
+  func testRTMD() throws {
+    XCTAssertNil(RTMD.parse(packet(nil))?.kelvin)
+    XCTAssertNil(RTMD.parse(packet(65535))?.kelvin)
+    XCTAssertNil(RTMD.parse(packet(40000))?.kelvin)
+    var unrelated = packet(5300)
+    unrelated[40] = 1
+    XCTAssertNil(RTMD.parse(unrelated)?.kelvin)
+    XCTAssertNil(RTMD.parse(Array(packet(5200).dropLast())))
+    XCTAssertEqual(RTMD.parse(packet(5200))?.kelvin, 5200)
+    let u = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString+".mp4")
+    defer { try? fm.removeItem(at: u) }
+    try movie(5150).write(to: u)
+    var temperatures: [Int] = []
+    try RTMD.read(u) { _, p in temperatures.append(p.kelvin ?? 0) }
+    XCTAssertEqual(temperatures, [5150,5150])
+    let dynamic = sample(["RTMD:Doc1:0x810E:ColorTemperature":"3600",
+                          "RTMD:Doc2:0x810E:ColorTemperature":"5000"])
+    XCTAssertEqual(dynamic["色温"], "3600 K–5000 K · 采样范围")
+  }
+
+  #if os(macOS)
+  @MainActor func testAutomaticReadAndNavigation() async throws {
+    let keys = ["favorites", "recent", "tool"]
+    let saved = keys.map { defaults.object(forKey: $0) }
+    defer { for (key, value) in zip(keys,saved) { defaults.set(value, forKey: key) } }
+    defaults.removeObject(forKey: "favorites")
+    if let tool = ProcessInfo.processInfo.environment["CLIP_TEST_TOOL"] {
+      defaults.set(tool, forKey: "tool")
+    }
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      .resolvingSymlinksInPath()
+    let dir = root.appendingPathComponent("Inputs", isDirectory: true)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let file = dir.appendingPathComponent("selected.mp4")
+    try movie(5200).write(to: file)
+    try Data().write(to: dir.appendingPathComponent("bad.mov"))
+    let m = Browser()
+    defer { m.cancel() }
+    await m.navigation.add([dir,root,dir,file])
+    XCTAssertEqual(FolderTree().favorites, [dir.path,root.path])
+    m.navigation.favorites.swapAt(0,1)
+    XCTAssertEqual(FolderTree().favorites, [root.path,dir.path])
+    m.navigation.remove(dir.path)
+    XCTAssertEqual(FolderTree().favorites, [root.path])
+    XCTAssertTrue(fm.fileExists(atPath: file.path))
+    for k in [5200, 5900] {
+      if k != 5200 { try (movie(k) + Data([0])).write(to: file) }
+      m.open(file)
+      await m.work?.value
+      for _ in 0..<200 {
+        if m.current?["色温"] == "\(k) K" { break }
+        try await Task.sleep(nanoseconds: 50_000_000)
+      }
+      XCTAssertEqual(m.current?["快门"], "1/125 s")
+      XCTAssertEqual(m.current?["ISO"], "400")
+      XCTAssertEqual(m.current?["色温"], "\(k) K")
+      XCTAssertEqual(m.navigation.selected, dir.path)
+      XCTAssertTrue(m.navigation.expanded.contains(root.path))
+      XCTAssertTrue(m.navigation.children[root.path]?.contains(dir.path) == true)
+    }
+    m.open(dir)
+    m.open(root)
+    await m.work?.value
+    XCTAssertEqual(m.navigation.selected, root.path)
+    XCTAssertTrue(m.rows.isEmpty)
+  }
+  #endif
 }

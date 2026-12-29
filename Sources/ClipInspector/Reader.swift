@@ -22,7 +22,7 @@ struct Input: Sendable {
 func scan(_ folder: URL) throws -> ([URL], [Input]) {
   let files = try fm.contentsOfDirectory(
     at: folder,
-    includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey],
+    includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isPackageKey],
     options: [.skipsHiddenFiles, .skipsPackageDescendants]
   ).sorted {
     $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
@@ -33,9 +33,9 @@ func scan(_ folder: URL) throws -> ([URL], [Input]) {
   for file in files {
     try Task.checkCancellation()
     let p = try? file.resourceValues(forKeys: [
-      .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey,
+      .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isPackageKey,
     ])
-    if p?.isSymbolicLink == true { continue }
+    if p?.isSymbolicLink == true || p?.isPackage == true { continue }
     if p?.isDirectory == true {
       dirs.append(file)
       continue
@@ -145,7 +145,7 @@ struct Engine: Sendable {
     async throws -> Clip
   {
     let u = input.url
-    let key = input.fingerprint + engine.path + version + "map5"
+    let key = input.fingerprint + engine.path + version + "map6"
     let file = cache.appendingPathComponent(
       SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined())
     let prior = (try? Data(contentsOf: file)).flatMap {
@@ -186,15 +186,30 @@ struct Engine: Sendable {
       c.deep = deep
       c.status = deep ? "深度读取完成" : "快速读取完成"
     } catch {
-      if deep, let prior { c = prior }
+      try Task.checkCancellation()
+      if deep, !force, let prior { c = prior }
+      else if deep, let basic = try? await engine.extract(u, deep: false) {
+        c.raw.merge(basic) { a, _ in a }
+      }
       c.status = "读取失败 · " + error.localizedDescription
     }
     try Task.checkCancellation()
     if c.raw.keys.contains(where: { $0.hasPrefix("冲突:") || $0.hasPrefix("错误:") }) {
       c.status += " · ⚠︎ 旁车异常"
     }
+    if deep && ["mp4", "mov", "m4v"].contains(u.pathExtension.lowercased()) {
+      let needISO = !c.raw.keys.contains { $0.hasSuffix(":ISO") }
+      let needExposure = !c.raw.keys.contains { $0.hasSuffix(":ExposureTime") }
+      try? RTMD.read(u) { i, packet in
+        let prefix = "RTMD:Doc\(i+1):"
+        if let k = packet.kelvin { c.raw[prefix + "0x810E:ColorTemperature"] = String(k) }
+        if needISO, let iso = packet.iso { c.raw[prefix + "0x810B:ISO"] = String(iso) }
+        if needExposure, let t = packet.exposure { c.raw[prefix + "0x8109:ExposureTime"] = t }
+      }
+    }
+    try Task.checkCancellation()
     c.normalize()
-    if !c.status.contains("失败") && key == input.fingerprint + engine.path + version + "map5" {
+    if !c.status.contains("失败") && key == input.fingerprint + engine.path + version + "map6" {
       try? fm.createDirectory(at: cache, withIntermediateDirectories: true)
       try? JSONEncoder().encode(c).write(to: file, options: .atomic)
     }
@@ -211,5 +226,153 @@ func startupScan(_ requested: URL, fallback: URL) throws -> (URL, [URL], [Input]
     guard requested != fallback else { throw error }
     let (dirs, files) = try scan(fallback)
     return (fallback, dirs, files)
+  }
+}
+
+// A bounded reader for non-fragmented ISO BMFF rtmd sample tables. Never search
+// arbitrary image bytes for a two-byte tag. Accept only the camera local set.
+enum RTMD {
+  struct Packet {
+    var kelvin: Int?
+    var wbMode: Int?
+    var preset: Int?
+    var iso: Int?
+    var exposure: String?
+  }
+  static func parse(_ bytes: [UInt8]) -> Packet? {
+    guard bytes.count >= 28 else { return nil }
+    func word(_ i: Int) -> Int { Int(bytes[i]) * 256 + Int(bytes[i+1]) }
+    var i = word(0)
+    guard i >= 2 && i <= bytes.count - 17 else { return nil }
+    let prefix: [UInt8] = [6,14,43,52,2,83,1,1,12,2,1,1]
+    var result = Packet()
+    var found = false
+    while i + 17 <= bytes.count, bytes[i..<(i+12)].elementsEqual(prefix) {
+      let group = word(i+14) == 0 ? word(i+12) : 0
+      i += 16
+      var size = Int(bytes[i])
+      i += 1
+      if size >= 128 {
+        let n = size - 128
+        guard (1...4).contains(n), i+n <= bytes.count else { return nil }
+        size = 0
+        for _ in 0..<n { size = size*256 + Int(bytes[i]); i += 1 }
+      }
+      let end = i + size
+      guard end <= bytes.count else { return nil }
+      if group != 0x0201 && group != 0x7f01 { i = end; continue }
+      while i < end {
+        guard i + 4 <= end else { return nil }
+        let tag = word(i), length = word(i+2)
+        i += 4
+        guard i + length <= end else { return nil }
+        switch (group, tag, length) {
+        case (0x0201, 0x810e, 2):
+          let k = word(i)
+          // SMPTE RDD 18:2021 §5.4.20: big-endian UInt16 with MSB clear.
+          if (1...0x7fff).contains(k) { result.kelvin = k }
+        case (0x0201, 0x810d, 1): result.wbMode = Int(bytes[i])
+        case (0x7f01, 0xe303, 1): result.preset = Int(bytes[i])
+        case (0x0201, 0x810b, 2):
+          if (1..<65535).contains(word(i)) { result.iso = word(i) }
+        case (0x0201, 0x8109, 8):
+          let a = word(i)*65536 + word(i+2), b = word(i+4)*65536 + word(i+6)
+          if a > 0 && b > 0 && a < 0xffffffff && b < 0xffffffff {
+            result.exposure = "\(a)/\(b)"
+          }
+        default: break
+        }
+        i += length
+      }
+      found = true
+    }
+    return found ? result : nil
+  }
+
+  // All offsets are checked against their containing box before a read.
+  struct Box {
+    let type: String
+    let start: Int
+    let end: Int
+  }
+  static func read(_ url: URL, visit: (Int, Packet) -> Void) throws {
+    let handle = try FileHandle(forReadingFrom: url)
+    defer { try? handle.close() }
+    let length = try handle.seekToEnd()
+    guard length <= UInt64(Int.max) else { return }
+    let root = Box(type: "", start: 0, end: Int(length))
+    let invalid = Failure("RTMD 轨道结构不完整")
+    var budget = 192 * 1024 * 1024
+    let limit = Date().addingTimeInterval(15)
+    func readBytes(_ offset: Int, _ count: Int, in box: Box) throws -> [UInt8] {
+      try Task.checkCancellation()
+      guard offset >= box.start, count >= 0, offset <= box.end - count,
+        count <= budget, Date() < limit else { throw invalid }
+      budget -= count
+      try handle.seek(toOffset: UInt64(offset))
+      guard let data = try handle.read(upToCount: count), data.count == count else { throw invalid }
+      return Array(data)
+    }
+    func numberAt(_ p: Int, _ box: Box, _ n: Int = 4) throws -> Int {
+      let v = try readBytes(p, n, in: box).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+      guard v <= UInt64(Int.max) else { throw invalid }
+      return Int(v)
+    }
+    func children(_ box: Box) throws -> [Box] {
+      var list: [Box] = [], i = box.start
+      while box.end - i >= 8 {
+        guard list.count < 16384 else { throw invalid }
+        var size = try numberAt(i, box)
+        let name = String(decoding: try readBytes(i+4, 4, in: box), as: UTF8.self)
+        let header = size == 1 ? 16 : 8
+        if size == 1 { size = try numberAt(i+8, box, 8) }
+        if size == 0 { size = box.end - i }
+        guard size >= header, size <= box.end - i else { throw invalid }
+        list.append(Box(type: name, start: i+header, end: i+size))
+        i += size
+      }
+      return list
+    }
+    let top = try children(root)
+    guard let moov = top.first(where: { $0.type == "moov" }) else { return }
+    let media = top.filter { $0.type == "mdat" }
+    for track in try children(moov) where track.type == "trak" {
+      guard let mdia = try children(track).first(where: { $0.type == "mdia" }),
+        let minf = try children(mdia).first(where: { $0.type == "minf" }),
+        let table = try children(minf).first(where: { $0.type == "stbl" }) else { continue }
+      let boxes = try children(table)
+      guard let desc = boxes.first(where: { $0.type == "stsd" }),
+        try numberAt(desc.start+4, desc) == 1,
+        try numberAt(desc.start+12, desc) == 0x72746d64,
+        let sz = boxes.first(where: { $0.type == "stsz" }),
+        let sc = boxes.first(where: { $0.type == "stsc" }),
+        let co = boxes.first(where: { $0.type == "stco" || $0.type == "co64" }) else { continue }
+      let fixed = try numberAt(sz.start+4, sz), count = try numberAt(sz.start+8, sz)
+      let entries = try numberAt(sc.start+4, sc), chunks = try numberAt(co.start+4, co)
+      let width = co.type == "co64" ? 8 : 4
+      guard entries > 0, entries <= chunks, chunks <= count, count <= 10_000_000 else { throw invalid }
+      var entry = 0, perChunk = 0, first = 1, index = 0
+      for chunk in 1...chunks {
+        if chunk == first {
+          let p = sc.start+8+entry*12
+          guard try numberAt(p, sc) == chunk, try numberAt(p+8, sc) == 1 else { throw invalid }
+          perChunk = try numberAt(p+4, sc)
+          entry += 1
+          first = entry < entries ? try numberAt(p+12, sc) : chunks+1
+          guard first > chunk, perChunk > 0 else { throw invalid }
+        }
+        var offset = try numberAt(co.start+8+(chunk-1)*width, co, width)
+        guard let block = media.first(where: { $0.start <= offset && offset < $0.end }) else { throw invalid }
+        for _ in 0..<perChunk {
+          if index >= min(count, 120000) { return }
+          let size = fixed == 0 ? try numberAt(sz.start+12+index*4, sz) : fixed
+          guard size > 0 && size <= 1_048_576 else { throw invalid }
+          if let packet = parse(try readBytes(offset, size, in: block)) { visit(index, packet) }
+          offset += size
+          index += 1
+        }
+      }
+      return
+    }
   }
 }

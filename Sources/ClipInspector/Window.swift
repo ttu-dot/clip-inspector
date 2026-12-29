@@ -15,8 +15,6 @@
         Text(clip.id.lastPathComponent).font(.headline).lineLimit(2)
         Text(clip.status).font(.caption).foregroundStyle(.secondary)
         HStack {
-          Button("深度读取", action: model.inspect).disabled(
-            model.extra != nil || clip.status.contains("等待") || clip.status.contains("读取中"))
           Menu("复制") {
             Button("路径") { copyText(clip.id.path) }
             Button("常用字段") { copyText(summary) }
@@ -148,27 +146,104 @@
     }
   }
 
+  @MainActor struct Sidebar: View {
+    @ObservedObject var tree: FolderTree
+    let browser: Browser
+    @State private var targeting = false
+
+    func row(_ path: String, favorite: Bool = false) -> some View {
+      let url = URL(fileURLWithPath: path, isDirectory: true)
+      let name = path == "/" ? "Mac" : (path == "/Volumes" ? "磁盘" : url.lastPathComponent)
+      return Button {
+        if path != tree.selected || browser.folder == nil { browser.open(url) }
+        else { tree.reveal(url, children: (tree.children[path] ?? []).map { URL(fileURLWithPath: $0) }) }
+      } label: {
+        Label(name, systemImage: favorite ? "star.fill" : (path == "/" ? "desktopcomputer" : "folder"))
+          .lineLimit(1).truncationMode(.middle)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.vertical, 4).padding(.horizontal, 3)
+          .background(!favorite && tree.selected == path ? Color.accentColor.opacity(0.26) : .clear,
+            in: RoundedRectangle(cornerRadius: 5))
+          .contentShape(Rectangle())
+      }.buttonStyle(.plain).help(path)
+    }
+
+    func branch(_ path: String) -> AnyView {
+      let expanded = Binding(get: { tree.expanded.contains(path) }, set: { value in
+        if value != tree.expanded.contains(path) { tree.toggle(path) }
+      })
+      return AnyView(DisclosureGroup(isExpanded: expanded) {
+        if tree.expanded.contains(path) {
+          if let issue = tree.errors[path] { Text(issue).font(.caption).foregroundStyle(.secondary) }
+          ForEach(tree.children[path] ?? [], id: \.self) { child in branch(child) }
+        }
+      } label: {
+        row(path).contextMenu {
+          Button("加入收藏") { Task { await tree.add([URL(fileURLWithPath: path)]) } }
+        }
+      }.id(path))
+    }
+
+    var body: some View {
+      VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 3) {
+          HStack {
+            Text("收藏夹").font(.caption.bold()).foregroundStyle(.secondary)
+            Spacer()
+            Button {
+              if let u = browser.folder { Task { await tree.add([u]) } }
+            } label: { Image(systemName: "plus") }
+              .disabled(browser.folder == nil).help("收藏当前文件夹")
+          }.padding(.horizontal, 12).padding(.top, 10)
+          if tree.favorites.isEmpty {
+            Text("拖入文件夹或点 +").font(.caption).foregroundStyle(.secondary).padding(12)
+          } else {
+            List {
+              ForEach(tree.favorites, id: \.self) { path in
+                row(path, favorite: true).contextMenu {
+                  Button("从收藏夹移除") { tree.remove(path) }
+                  Button("上移") { move(path, -1) }
+                  Button("下移") { move(path, 1) }
+                }
+              }.onMove { from, to in tree.favorites.move(fromOffsets: from, toOffset: to) }
+            }.listStyle(.sidebar).frame(height: min(175, CGFloat(tree.favorites.count) * 34 + 20))
+          }
+        }
+        .background(targeting ? Color.accentColor.opacity(0.16) : .clear)
+        .contentShape(Rectangle())
+        .dropDestination(for: URL.self) { urls, _ in
+          guard !urls.isEmpty else { return false }
+          Task { await tree.add(urls) }
+          return true
+        } isTargeted: { targeting = $0 }
+        Divider()
+        ScrollViewReader { proxy in
+          List { Section("文件夹") { branch("/") } }.listStyle(.sidebar)
+            .onChange(of: tree.selected, initial: true) {
+              let path = tree.selected
+              DispatchQueue.main.async { proxy.scrollTo(path, anchor: .center) }
+            }
+        }
+        if !tree.selected.isEmpty {
+          Divider()
+          Text(tree.selected).font(.caption).lineLimit(3).truncationMode(.middle)
+            .textSelection(.enabled).padding(8).help(tree.selected)
+        }
+      }
+    }
+    private func move(_ path: String, _ offset: Int) {
+      guard let i = tree.favorites.firstIndex(of: path), tree.favorites.indices.contains(i + offset)
+      else { return }
+      tree.favorites.swapAt(i, i + offset)
+    }
+  }
+
   @MainActor struct WindowView: View {
     @ObservedObject var m: Browser
     var body: some View {
       HSplitView {
-        List {
-          Section("当前目录") {
-            if let u = m.folder {
-              Button("↑ 上一级") { m.open(u.deletingLastPathComponent()) }
-              Text(u.path).font(.caption).textSelection(.enabled)
-            }
-            ForEach(m.dirs, id: \.self) { u in
-              Label(u.lastPathComponent, systemImage: "folder").onTapGesture(count: 2) { m.open(u) }
-            }
-          }
-          Section("最近打开") {
-            ForEach(m.recent, id: \.self) { p in
-              Button(URL(fileURLWithPath: p).lastPathComponent) { m.open(URL(fileURLWithPath: p)) }
-                .help(p)
-            }
-          }
-        }.listStyle(.sidebar).frame(minWidth: 130, idealWidth: 175, maxWidth: 360, maxHeight: .infinity)
+        Sidebar(tree: m.navigation, browser: m)
+          .frame(minWidth: 150, idealWidth: 225, maxWidth: 440, maxHeight: .infinity)
         VStack(alignment: .leading) {
           ZStack {
             if m.icons { Icons(model: m).id(m.generation) }
@@ -203,12 +278,7 @@
         return true
       }
       .onAppear { m.start() }
-      .onDisappear {
-        m.work?.cancel()
-        m.extra?.cancel()
-        m.extra = nil
-        m.work = nil
-      }
+      .onDisappear { m.cancel() }
     }
   }
   @main @MainActor struct Inspector: App {
