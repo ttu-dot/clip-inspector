@@ -17,7 +17,8 @@
     @Published var version = ""
     @Published var player: AVPlayer?
     @Published var playback = ""
-    @Published var back: [URL] = [], forward: [URL] = []
+    @Published var back: [URL] = []
+    @Published var forward: [URL] = []
     var work: Task<Void, Never>?, extra: Task<Void, Never>?, preview: Task<Void, Never>?
     var inputs = [URL: Input]()
     var engine: Engine { Engine(custom: defaults.string(forKey: "tool") ?? "") }
