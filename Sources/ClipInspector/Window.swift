@@ -1,6 +1,6 @@
 #if os(macOS)
   import SwiftUI
-  import AVKit
+
   @MainActor struct Detail: View {
     @ObservedObject var model: Browser
     let clip: Clip
@@ -12,20 +12,6 @@
     }
     var body: some View {
       VStack(alignment: .leading, spacing: 10) {
-        ZStack {
-          Color.black
-          if let player = model.player {
-            VideoPlayer(player: player)
-          } else {
-            if let data = clip.poster, let image = NSImage(data: data) {
-              Image(nsImage: image).resizable().scaledToFit()
-            }
-            Button(action: model.play) {
-              Image(systemName: "play.circle.fill").font(.largeTitle).foregroundStyle(.white)
-            }.buttonStyle(.plain)
-          }
-        }.aspectRatio(16 / 9, contentMode: .fit)
-        if !model.playback.isEmpty { Text(model.playback).foregroundStyle(.orange) }
         Text(clip.id.lastPathComponent).font(.headline).lineLimit(2)
         Text(clip.status).font(.caption).foregroundStyle(.secondary)
         HStack {
@@ -80,12 +66,88 @@
       VStack(alignment: .leading) {
         Text(k).font(.caption).foregroundStyle(.secondary)
         Text(v).monospacedDigit()
-        if !s.isEmpty { Text(s).font(.caption2).foregroundStyle(.secondary) }
+        if !s.isEmpty {
+          DisclosureGroup("来源") { Text(s).textSelection(.enabled) }
+            .font(.caption2).foregroundStyle(.secondary)
+        }
       }.frame(maxWidth: .infinity, alignment: .leading).contextMenu {
         Button("复制值") { copyText(v) }
       }
     }
   }
+  @MainActor struct Tile: View {
+    let url: URL
+    let selected: Bool
+    @State private var image: NSImage?
+    var body: some View {
+      VStack(spacing: 6) {
+        Color.black.opacity(0.12).aspectRatio(16 / 9, contentMode: .fit)
+          .overlay {
+            if let image { Image(nsImage: image).resizable().scaledToFit() }
+            else { Image(systemName: "film").font(.title).foregroundStyle(.secondary) }
+          }
+          .clipShape(RoundedRectangle(cornerRadius: 6))
+        Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+      }
+      .padding(7)
+      .background(selected ? Color.accentColor.opacity(0.22) : .clear,
+                  in: RoundedRectangle(cornerRadius: 10))
+      .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? Color.accentColor : .clear, lineWidth: 2))
+      .contentShape(Rectangle())
+      .task(id: url) {
+        image = nil
+        if let data = await thumbnail(url), !Task.isCancelled { image = NSImage(data: data) }
+      }
+    }
+  }
+
+  @MainActor struct Icons: View {
+    @ObservedObject var model: Browser
+    @FocusState private var focused: Bool
+    @AppStorage("sort") private var key = "文件名"
+    @AppStorage("desc") private var descending = false
+    var body: some View {
+      let files = model.visible(key, ascending: !descending).map(\.id)
+      GeometryReader { geo in
+        let columns = max(1, Int((geo.size.width - 20) / 176))
+        ScrollViewReader { proxy in
+          ScrollView {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 12) {
+              ForEach(files, id: \.self) { url in
+                Button {
+                  model.selection = url
+                  focused = true
+                } label: {
+                  Tile(url: url, selected: model.selection == url)
+                }.buttonStyle(.plain).focusable(false).id(url)
+              }
+            }.padding(12)
+          }
+          .focusable().focused($focused).focusEffectDisabled()
+          .onAppear {
+            focused = true
+            if let selected = model.selection { proxy.scrollTo(selected) }
+          }
+          .onMoveCommand { direction in
+            guard !files.isEmpty else { return }
+            let delta: Int
+            switch direction {
+            case .up: delta = -columns
+            case .down: delta = columns
+            case .left: delta = -1
+            case .right: delta = 1
+            default: return
+            }
+            let current = files.firstIndex { $0 == model.selection }
+            let next = current.map { max(0, min(files.count - 1, $0 + delta)) } ?? 0
+            model.selection = files[next]
+            proxy.scrollTo(files[next])
+          }
+        }
+      }
+    }
+  }
+
   @MainActor struct WindowView: View {
     @ObservedObject var m: Browser
     var body: some View {
@@ -106,25 +168,32 @@
                 .help(p)
             }
           }
-        }.listStyle(.sidebar).frame(minWidth: 130, idealWidth: 175, maxWidth: 360)
+        }.listStyle(.sidebar).frame(minWidth: 130, idealWidth: 175, maxWidth: 360, maxHeight: .infinity)
         VStack(alignment: .leading) {
-          GridView(model: m)
+          ZStack {
+            if m.icons { Icons(model: m).id(m.generation) }
+            else { GridView(model: m) }
+          }.frame(maxWidth: .infinity, maxHeight: .infinity)
           Text(m.message).foregroundStyle(.secondary).padding(.horizontal).padding(.bottom, 6)
-        }.frame(minWidth: 320, idealWidth: 670)
-        Group {
+        }.frame(minWidth: 320, idealWidth: 670, maxWidth: .infinity, maxHeight: .infinity)
+        ZStack(alignment: .topLeading) {
           if let c = m.current {
             Detail(model: m, clip: c)
           } else {
             ContentUnavailableView("选择视频", systemImage: "film")
           }
-        }.frame(minWidth: 290, idealWidth: 340, maxWidth: 650)
+        }.frame(minWidth: 290, idealWidth: 340, maxWidth: 650, maxHeight: .infinity, alignment: .topLeading)
       }
-      .frame(minWidth: 840, minHeight: 540)
+      .frame(minWidth: 840, maxWidth: .infinity, minHeight: 540, maxHeight: .infinity)
       .toolbar {
         Button("打开", systemImage: "folder.badge.plus", action: m.choose)
         Button("返回", systemImage: "chevron.left") { m.go(true) }.disabled(m.back.isEmpty)
         Button("前进", systemImage: "chevron.right") { m.go(false) }.disabled(m.forward.isEmpty)
         Button("刷新", systemImage: "arrow.clockwise", action: m.refresh)
+        Picker("显示方式", selection: $m.icons) {
+          Image(systemName: "list.bullet").tag(false).help("列表")
+          Image(systemName: "square.grid.2x2").tag(true).help("图标")
+        }.pickerStyle(.segmented).labelsHidden().frame(width: 86)
         TextField("搜索文件、机型或元数据", text: $m.query).frame(width: 215)
         SettingsLink { Image(systemName: "gearshape") }
       }
@@ -133,21 +202,19 @@
         m.open(u)
         return true
       }
-      .onChange(of: m.selection) { m.stop() }
-      .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime)) {
-        _ in m.playback = "预览失败"
-      }
-      .task { m.version = await m.check() }
+      .onAppear { m.start() }
       .onDisappear {
         m.work?.cancel()
         m.extra?.cancel()
         m.extra = nil
-        m.stop()
+        m.work = nil
       }
     }
   }
   @main @MainActor struct Inspector: App {
     @StateObject private var m = Browser()
+    @AppStorage("launchMode") var launchMode = "last"
+    @AppStorage("customPath") var customPath = ""
     @AppStorage("tool") var tool = ""
     var body: some Scene {
       Window("Clip Inspector", id: "inspector") { WindowView(m: m) }
@@ -158,11 +225,26 @@
             Button("刷新", action: m.refresh).keyboardShortcut("r")
             Button("返回") { m.go(true) }.keyboardShortcut("[")
             Button("前进") { m.go(false) }.keyboardShortcut("]")
-            Button("播放或暂停", action: m.play).keyboardShortcut(.space, modifiers: [])
           }
         }
       Settings {
         Form {
+          Picker("启动时打开", selection: $launchMode) {
+            Text("上次打开的目录").tag("last")
+            Text("应用所在目录").tag("app")
+            Text("指定目录").tag("custom")
+          }
+          if launchMode == "custom" {
+            Button("选择目录…") {
+              let p = NSOpenPanel()
+              p.canChooseFiles = false
+              p.canChooseDirectories = true
+              if p.runModal() == .OK, let u = p.url { customPath = u.path }
+            }
+            Text(customPath.isEmpty ? "尚未选择" : customPath).textSelection(.enabled)
+          }
+          Text("目录不可用时打开应用所在目录。").font(.caption).foregroundStyle(.secondary)
+          Divider()
           Text("ExifTool · " + m.version)
           Text(tool.isEmpty ? "自动选择内置或系统版本" : tool).textSelection(.enabled)
           Button("选择可信的 exiftool…") {

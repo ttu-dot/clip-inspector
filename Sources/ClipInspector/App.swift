@@ -1,6 +1,6 @@
 #if os(macOS)
   import SwiftUI
-  import AVKit
+
   let defaults = UserDefaults.standard
   func copyText(_ s: String) {
     NSPasteboard.general.clearContents()
@@ -15,11 +15,13 @@
     @Published var query = ""
     @Published var message = "打开文件夹，或把视频拖到这里"
     @Published var version = ""
-    @Published var player: AVPlayer?
-    @Published var playback = ""
+    @Published var icons = defaults.bool(forKey: "icons") {
+      didSet { defaults.set(icons, forKey: "icons") }
+    }
+    @Published var generation = UUID()
     @Published var back: [URL] = []
     @Published var forward: [URL] = []
-    var work: Task<Void, Never>?, extra: Task<Void, Never>?, preview: Task<Void, Never>?
+    var work: Task<Void, Never>?, extra: Task<Void, Never>?
     var inputs = [URL: Input]()
     var engine: Engine { Engine(custom: defaults.string(forKey: "tool") ?? "") }
     var current: Clip? { rows.first { $0.id == selection } }
@@ -35,12 +37,12 @@
           in: .whitespacesAndNewlines)
       } catch { return error.localizedDescription }
     }
-    func open(_ url: URL, history: Bool = true, force: Bool = false) {
+    func open(_ url: URL, history: Bool = true, force: Bool = false, fallback: URL? = nil) {
       guard url.isFileURL else { return }
       work?.cancel()
       extra?.cancel()
       extra = nil
-      stop()
+      generation = UUID()
       selection = nil
       rows = []
       dirs = []
@@ -49,6 +51,7 @@
       message = "正在扫描…"
       work = Task {
         let scanTask = Task.detached { () throws -> (URL, [URL], [Input]) in
+          if let fallback { return try startupScan(url, fallback: fallback) }
           let dir =
             try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
             ? url : url.deletingLastPathComponent()
@@ -132,28 +135,27 @@
         if !Task.isCancelled { extra = nil }
       }
     }
-    func stop() {
-      preview?.cancel()
-      player?.pause()
-      player = nil
-      playback = ""
+    func start() {
+      guard work == nil else { return }
+      let app = Bundle.main.bundleURL.deletingLastPathComponent()
+      let mode = defaults.string(forKey: "launchMode") ?? "last"
+      let path = mode == "custom" ? defaults.string(forKey: "customPath") :
+        (mode == "last" ? recent.first : nil)
+      let requested = path.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
+      open(requested ?? app, history: false, fallback: app)
     }
-    func play() {
-      if let p = player {
-        if p.rate == 0 { p.play() } else { p.pause() }
-        return
+
+    func visible(_ key: String, ascending: Bool) -> [Clip] {
+      let matched = rows.filter {
+        query.isEmpty || $0.search.localizedCaseInsensitiveContains(query)
+          || $0.id.lastPathComponent.localizedCaseInsensitiveContains(query)
       }
-      guard let u = selection else { return }
-      preview = Task {
-        let a = AVURLAsset(url: u)
-        let ok = try? await a.load(.isPlayable)
-        guard !Task.isCancelled else { return }
-        if ok == true {
-          player = AVPlayer(playerItem: AVPlayerItem(asset: a))
-          player?.play()
-        } else {
-          playback = "系统无法预览此视频，仍可查看元数据"
-        }
+      return matched.sorted { a, b in
+        let x = a.fields[key]?.n, y = b.fields[key]?.n
+        if (x == nil) != (y == nil) { return x != nil }
+        if let x, let y, x != y { return ascending ? x < y : x > y }
+        let cmp = a[key].localizedStandardCompare(b[key])
+        return cmp == (ascending ? .orderedAscending : .orderedDescending)
       }
     }
   }
@@ -169,15 +171,15 @@
       table.allowsColumnResizing = true
       let menu = NSMenu()
       let names = [
-        "缩略图", "文件名", "相机型号", "拍摄时间", "时长", "回放 fps", "拍摄 fps", "快门", "ISO", "光圈", "焦距", "状态", "品牌",
+        "文件名", "相机型号", "拍摄时间", "时长", "回放 fps", "拍摄 fps", "快门", "ISO", "光圈", "焦距", "状态", "品牌",
         "镜头", "白平衡", "色温", "快门角度", "编码", "分辨率", "大小", "修改",
       ]
       for (i, name) in names.enumerated() {
         let col = NSTableColumn(identifier: .init(name))
         col.title = name
         col.width = ["文件名", "拍摄时间", "状态"].contains(name) ? 182 : 118
-        col.isHidden = i == 0 || i >= 12
-        if i > 0 { col.sortDescriptorPrototype = NSSortDescriptor(key: name, ascending: true) }
+        col.isHidden = i >= 11
+        col.sortDescriptorPrototype = NSSortDescriptor(key: name, ascending: true)
         table.addTableColumn(col)
         let item = menu.addItem(
           withTitle: name, action: #selector(Coordinator.toggle(_:)), keyEquivalent: "")
@@ -221,22 +223,8 @@
         defer { updating = false }
         let d = table.sortDescriptors.first
         let key = d?.key ?? "文件名"
-        data = model.rows.filter {
-          model.query.isEmpty || $0.search.localizedCaseInsensitiveContains(model.query)
-            || $0.id.lastPathComponent.localizedCaseInsensitiveContains(model.query)
-        }
-        data.sort { a, b in
-          let x = a.fields[key]?.n
-          let y = b.fields[key]?.n
-          if (x == nil) != (y == nil) { return x != nil }
-          let cmp =
-            x != nil && x != y
-            ? (x! < y! ? ComparisonResult.orderedAscending : .orderedDescending)
-            : a[key].localizedStandardCompare(b[key])
-          return cmp == (d?.ascending == false ? .orderedDescending : .orderedAscending)
-        }
-        table.rowHeight =
-          table.tableColumns.contains { $0.title == "缩略图" && !$0.isHidden } ? 54 : 26
+        data = model.visible(key, ascending: d?.ascending ?? true)
+        table.rowHeight = 26
         table.reloadData()
         if let i = data.firstIndex(where: { $0.id == model.selection }) {
           table.selectRowIndexes(IndexSet(integer: i), byExtendingSelection: false)
@@ -263,11 +251,6 @@
       {
         let c = data[row]
         let k = column?.title ?? ""
-        if k == "缩略图" {
-          let v = NSImageView()
-          v.image = c.poster.flatMap { NSImage(data: $0) }
-          return v
-        }
         let label = NSTextField(labelWithString: c[k])
         label.lineBreakMode = .byTruncatingTail
         label.toolTip = label.stringValue

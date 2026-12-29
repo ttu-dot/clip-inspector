@@ -132,11 +132,20 @@ struct Engine: Sendable {
 #if os(macOS)
   let cache = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent(
     "io.ttudot.clipinspector/v1")
+  func thumbnail(_ url: URL) async -> Data? {
+    guard !Task.isCancelled else { return nil }
+    let g = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+    g.maximumSize = CGSize(width: 420, height: 240)
+    g.appliesPreferredTrackTransform = true
+    guard let frame = try? await g.image(at: .zero), !Task.isCancelled else { return nil }
+    return NSBitmapImageRep(cgImage: frame.image).representation(using: .jpeg, properties: [:])
+  }
+
   func readClip(_ input: Input, engine: Engine, version: String, deep: Bool, force: Bool)
     async throws -> Clip
   {
     let u = input.url
-    let key = input.fingerprint + engine.path + version + "map4"
+    let key = input.fingerprint + engine.path + version + "map5"
     let file = cache.appendingPathComponent(
       SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined())
     let prior = (try? Data(contentsOf: file)).flatMap {
@@ -169,13 +178,6 @@ struct Engine: Sendable {
         var type = CMFormatDescriptionGetMediaSubType(f).bigEndian
         c.raw["AV:Codec"] = withUnsafeBytes(of: &type) { String(bytes: $0, encoding: .ascii) }
       }
-      let g = AVAssetImageGenerator(asset: asset)
-      g.maximumSize = CGSize(width: 320, height: 180)
-      g.appliesPreferredTrackTransform = true
-      if let frame = try? await g.image(at: .zero) {
-        c.poster = NSBitmapImageRep(cgImage: frame.image).representation(
-          using: .jpeg, properties: [:])
-      }
     }
     try Task.checkCancellation()
     c.raw.merge(sidecars(input.sides)) { a, _ in a }
@@ -192,10 +194,22 @@ struct Engine: Sendable {
       c.status += " · ⚠︎ 旁车异常"
     }
     c.normalize()
-    if !c.status.contains("失败") && key == input.fingerprint + engine.path + version + "map4" {
+    if !c.status.contains("失败") && key == input.fingerprint + engine.path + version + "map5" {
       try? fm.createDirectory(at: cache, withIntermediateDirectories: true)
       try? JSONEncoder().encode(c).write(to: file, options: .atomic)
     }
     return c
   }
 #endif
+
+func startupScan(_ requested: URL, fallback: URL) throws -> (URL, [URL], [Input]) {
+  do {
+    let (dirs, files) = try scan(requested)
+    return (requested, dirs, files)
+  } catch {
+    try Task.checkCancellation()
+    guard requested != fallback else { throw error }
+    let (dirs, files) = try scan(fallback)
+    return (fallback, dirs, files)
+  }
+}

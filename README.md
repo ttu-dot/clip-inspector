@@ -1,5 +1,7 @@
 # clip-inspector
 
+<img src="Artwork/AppIcon.png" width="112" alt="Clip Inspector">
+
 Clip Inspector 是 macOS 14+ 本地视频元数据浏览器。只读素材和同目录同主文件名 XML / SRT，无账号、上传或遥测。支持 MP4、MOV、M4V、MXF 的目录筛选，具体解码能力取决于系统。
 
 ## 安装
@@ -9,9 +11,12 @@ Clip Inspector 是 macOS 14+ 本地视频元数据浏览器。只读素材和同
 ## 浏览
 
 - ⌘O 选目录或视频，也可拖入。双击子文件夹，⌘[ / ⌘] 前后导航，⌘R 强制刷新。每次只枚举当前目录。
-- 单击列头排序，拖动调序或改宽，右击列头选择显示列和缩略图。搜索框匹配文件名、机型、镜头和标签值。方向键选择，空格预览。
+- 单击列头排序，拖动调序或改宽，右击列头选择显示列。搜索框匹配文件名、机型、镜头和标签值。方向键选择。
+- 工具栏切换列表和图标，自动记住上次模式。只有图标模式按需读取一帧，无法解码时使用占位图。右栏只显示文件和元数据。应用内不播放视频。
+- 设置中选择启动时打开上次目录、应用所在目录或指定目录。上次或指定目录失效时回退到应用所在目录。
+- 时序参数一致时只显示数值，点击「来源」可查看采样次数。变化值显示采样范围，单点单独标注。自定义白平衡不代表已知色温，缺少明确 K 值时显示 —。
 - 选中后点“深度读取”提取内嵌时序数据。快速读取未覆盖的字段先显示 —。右击字段复制值，切换“全部元数据”查标签及来源。复制内容可能包含路径、位置和设备标识，分享前请检查。
-- 两个基础读取任务和一个手动深读任务。缓存包括路径、标签和缩略图，位于 ~/Library/Caches/io.ttudot.clipinspector，设置中可清除。最近目录另存于偏好设置。
+- 两个基础读取任务和一个手动深读任务。缓存包括路径和标签，位于 ~/Library/Caches/io.ttudot.clipinspector，设置中可清除。最近目录另存于偏好设置。
 - 发布包包含 ExifTool 13.30、原始发行包、版权声明及 Artistic 许可，调用 /usr/bin/perl。系统缺少 Perl 时可在设置选可信 exiftool，或安装 brew install exiftool。无 ExifTool 时仍尝试 AVFoundation。应用不会自动安装软件。
 
 ## 字段边界
@@ -33,5 +38,7 @@ bash diagnose.sh "/absolute/path/to/video.mov"
 构建脚本从 CPAN 下载并校验锁定的 ExifTool 发行包，生成 dist/ClipInspector-universal.zip，检查双架构、签名、解压权限和 Perl。诊断命令可用 EXIFTOOL 指向脚本，输出请仅保留在本机。不要把私有素材、诊断输出或旁车提交到仓库。
 
 Linux Swift 6.0.3 测试覆盖分数帧率、缺失、冲突、样本范围、曝光、机型别名、旁车与缓存指纹。200 个空视频占位文件的目录枚举实测约 0.030 秒，不含解码、解析或 GUI。macOS 26 同组测试通过，枚举约 0.024 秒。构建及启动结果以 Actions 为准，界面交互和不同系统版本仍需人工验证。
+
+[可编辑图标](Artwork/AppIcon.svg) 与 1024 px 主图位于 Artwork，构建时生成多尺寸 icns。
 
 项目源码适用 [Apache 2.0](LICENSE)。[ExifTool](https://exiftool.org/) © Phil Harvey 按独立的 [Artistic License](Artistic) 分发。

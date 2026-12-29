@@ -21,7 +21,7 @@ let aliases = [
   "拍摄 fps": "VideoFormatVideoFrameCaptureFps CaptureFrameRate RecordingFrameRate",
   "回放 fps": "VideoFrameRate NominalFPS", "快门": "ExposureTime ShutterSpeed",
   "ISO": "ISO ISOSetting ISOSpeedRatings", "光圈": "FNumber Aperture", "焦距": "FocalLength",
-  "曝光补偿": "ExposureCompensation", "白平衡": "WhiteBalance", "色温": "ColorTemperature",
+  "曝光补偿": "ExposureCompensation", "白平衡": "WhiteBalance", "色温": "ColorTemperature ColorTemperatureSetting WhiteBalanceKelvin",
   "Gamma": "CaptureGammaEquation GammaEquation PictureProfile", "时长": "Seconds Duration",
   "编码": "VideoFormatVideoFrameVideoCodec CompressorID Codec", "Profile": "AVCProfile VideoProfile",
   "码率": "VideoAvgBitrate VideoBitrate",
@@ -48,7 +48,7 @@ struct Clip: Identifiable, Codable {
   var raw: [String: String] = [:]
   var fields: [String: Value] = [:]
   var status = "等待读取"
-  var poster: Data?
+  
   var deep = false
   var search = ""
   subscript(_ key: String) -> String {
@@ -73,6 +73,7 @@ struct Clip: Identifiable, Codable {
           let parts = key.components(separatedBy: ":")
           let timed = parts.contains(where: { $0.hasPrefix("Doc") }) || key.hasPrefix("SRT:")
           let bucket = (parts.first ?? "") + ":" + tag + (timed ? " · 样本" : "")
+          if field == "色温", !(1000...50000).contains(number(raw[key]!) ?? 0) { continue }
           if numeric && (number(raw[key]!) ?? 0) <= 0 { continue }
           if buckets[bucket] == nil { order.append(bucket) }
           buckets[bucket, default: []].append(key)
@@ -96,9 +97,14 @@ struct Clip: Identifiable, Codable {
         label = "多值"
       }
       if field == "白平衡", fields["品牌"]?.text == "Sony", first.hasPrefix("Track"), label == "6" {
-        label = "自定义 (6)"
+        label = "自定义"
       }
-      if timed { label += " · 样本 ×\(keys.count)" }
+      let qualifier = !timed ? "" : keys.count == 1 ? " · 仅单点" :
+        (Set(values).count > 1 ? " · 采样范围" : "")
+      label += qualifier
+      let sources = order.map { bucket in
+        bucket.hasSuffix("样本") ? bucket + " ×" + String(buckets[bucket]?.count ?? 0) : bucket
+      }
       let conflict =
         order.dropFirst().contains { b in
           if field == "编码"
@@ -113,7 +119,7 @@ struct Clip: Identifiable, Codable {
           }
         } || (!timed && Set(values).count > 1)
       fields[field] = Value(
-        text: label + (conflict ? " ⚠︎ 冲突" : ""), source: order.joined(separator: ", "),
+        text: label + (conflict ? " ⚠︎ 冲突" : ""), source: sources.joined(separator: ", "),
         n: numeric ? nums.min() : nil)
       if field == "快门", !conflict, let fps = fields["拍摄 fps"], !fps.text.contains("⚠"),
         !fps.text.contains("–"), let f = fps.n, let lo = nums.min(), let hi = nums.max(),
@@ -123,7 +129,7 @@ struct Clip: Identifiable, Codable {
           String(format: "%.2f°", 360 * f * lo)
           + (hi == lo ? "" : String(format: "–%.2f°", 360 * f * hi))
         fields["快门角度"] = Value(
-          text: angle + (timed ? " · 样本" : ""), source: "曝光秒数 × 拍摄 fps × 360", n: 360 * f * lo)
+          text: angle + qualifier, source: "曝光秒数 × 拍摄 fps × 360", n: 360 * f * lo)
       }
     }
     if fields["分辨率"] == nil, let wk = index["ImageWidth"]?.first,

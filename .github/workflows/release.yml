@@ -19,16 +19,16 @@ jobs:
       - run: /usr/bin/perl -v && xcodebuild -version
       - run: swift test
       - run: bash build.sh
-      - name: Publish first verified build
+      - name: Publish verified build
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view v0.1.0 >/dev/null 2>&1; then exit 0; fi
-          gh release create v0.1.0 dist/ClipInspector-universal.zip dist/SHA256SUMS --target "$GITHUB_SHA" --title 'Clip Inspector 0.1.0' --notes 'macOS 14+ · Apple Silicon / Intel · 下载 ClipInspector-universal.zip。内含 ExifTool，使用系统 Perl。临时签名，未经 Apple 公证。请核对 SHA256SUMS 并阅读 README 的首次打开说明。'
+          if gh release view v0.1.1 >/dev/null 2>&1; then exit 0; fi
+          gh release create v0.1.1 dist/ClipInspector-universal.zip dist/SHA256SUMS --target "$GITHUB_SHA" --title 'Clip Inspector 0.1.1' --notes 'macOS 14+ · Apple Silicon / Intel · 下载 ClipInspector-universal.zip。新增启动路径、列表与图标模式及应用图标。移除播放并简化时序数据显示。内含 ExifTool，使用系统 Perl。临时签名，未经 Apple 公证。请核对 SHA256SUMS 并阅读 README 的首次打开说明。'
           mkdir verify
-          gh release download v0.1.0 -D verify
+          gh release download v0.1.1 -D verify
           cd verify
           cmp SHA256SUMS ../dist/SHA256SUMS
           shasum -a 256 -c SHA256SUMS
