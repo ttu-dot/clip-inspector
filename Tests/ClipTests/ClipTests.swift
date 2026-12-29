@@ -24,7 +24,7 @@ final class ClipTests: XCTestCase {
       "T:AudioSampleRate":"44100","T:AudioChannels":"2","T:VideoFrameRate":"60000/1001",
       "T:Seconds":"59.9999","T:大小":"1230000000","T:ChromaFormat":"2","T:BitDepthLuma":"10",
       "T:CompressorID":"hvc1","T:ExposureCompensation":"-1/3"])
-    let expected = ["ISO":"400","白平衡":"手动（色温）","快门":"1/30 s","光圈":"f/5.6","焦距":"12.4 mm",
+    let expected = ["ISO":"400","白平衡":"手动（色温）","快门":"1/30 s","光圈":"f/5.6","等效焦距":"—",
       "封装":"MOV","分辨率":"1920 × 1080 px","音频码率":"0.256 Mbps","码率":"47.2 Mbps",
       "采样率":"44.1 kHz","声道":"2","回放 fps":"59.94 fps","时长":"01:00.000","大小":"1.23 GB",
       "色度":"4:2:2","位深":"10 bit","编码":"HEVC","曝光补偿":"-0.33 EV"]
@@ -35,12 +35,44 @@ final class ClipTests: XCTestCase {
     XCTAssertEqual(displayNumber("快门",1.25),"1.25 s")
     XCTAssertEqual(displayNumber("大小",1000),"1 KB")
     XCTAssertEqual(displayNumber("大小",1e6),"1 MB")
-    XCTAssertEqual(sample(["X:FocalLength35efl":"24"])["焦距"],"—")
+    XCTAssertEqual(sample(["X:FocalLength35efl":"24"])["等效焦距"],"—")
     var bad = c.raw
     bad["Canon:Doc1:ExposureTime"] = "1/125"
     bad["ExifIFD:Doc1:RecommendedExposureIndex"] = "100"
     bad["Canon:Doc1:WhiteBalance"] = "0"
     for k in ["快门","ISO","白平衡"] { XCTAssertTrue(sample(bad)[k].contains("冲突"),k) }
+  }
+  func testEquivalent() throws {
+    var p = packet(nil)
+    p[40] = 1
+    p[47] += 6
+    p += [0x80,4,0,2,0xba,0x28] // 2600 x 10^-5 metres
+    var c = sample(["Composite:Main:FocalLength35efl":"39"])
+    let lens = try XCTUnwrap(RTMD.parse(p))
+    for i in 0...1 { c.applyPacket(i,lens) }
+    c.normalize()
+    XCTAssertEqual(c["等效焦距"],"26 mm")
+    XCTAssertEqual(c.fields["等效焦距"]?.n,26)
+    p[p.count-5] = 5
+    XCTAssertNil(RTMD.parse(p)?.equivalentMM)
+    var raw = ["IFD0:Make":"Canon","IFD0:Model":"Canon PowerShot V1","File:Main:FileType":"MP4",
+      "Canon:ContinuousDrive":"2","Canon:DigitalZoom":"0","ExifIFD:FocalLength":"25.6",
+      "Track1:Main:ImageWidth":"3840","Track1:Main:ImageHeight":"2160","Track1:Main:VideoFrameRate":"25"]
+    XCTAssertTrue(sample(raw)["等效焦距"].contains("无额外裁切时约 52 mm"))
+    XCTAssertNil(sample(raw).fields["等效焦距"]?.n)
+    raw["ExifIFD:FocalLength"] = "8.2"
+    XCTAssertTrue(sample(raw)["等效焦距"].contains("约 17 mm"))
+    for fps in ["50","59.94","60"] {
+      raw["Track1:Main:VideoFrameRate"] = fps
+      XCTAssertEqual(sample(raw)["等效焦距"],"—")
+    }
+    raw["Track1:Main:VideoFrameRate"] = "25"
+    raw["Canon:MovieDigitalIS"] = "1"
+    XCTAssertEqual(sample(raw)["等效焦距"],"—")
+    raw["ExifIFD:FocalLengthIn35mmFormat"] = "21"
+    XCTAssertEqual(sample(raw)["等效焦距"],"21 mm")
+    XCTAssertEqual(sample(raw).raw["ExifIFD:FocalLength"],"8.2")
+    XCTAssertEqual(sample(["Sony:CropMode":"S35","EXIF:FocalLength":"35"])["等效焦距"],"—")
   }
   func testMissing() {
     let c = sample([

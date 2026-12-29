@@ -241,6 +241,7 @@
     }
 
     func start() {
+      if defaults.string(forKey: "sort") == "焦距" { defaults.set("等效焦距", forKey:"sort") }
       guard work == nil else { return }
       let app = Bundle.main.bundleURL.deletingLastPathComponent()
       let mode = defaults.string(forKey: "launchMode") ?? "last"
@@ -294,13 +295,13 @@
       table.allowsColumnResizing = true
       let menu = NSMenu()
       let names = [
-        "文件名", "相机型号", "拍摄时间", "时长", "回放 fps", "拍摄 fps", "快门", "ISO", "光圈", "焦距", "状态", "品牌",
+        "文件名", "相机型号", "拍摄时间", "时长", "回放 fps", "拍摄 fps", "快门", "ISO", "光圈", "等效焦距", "状态", "品牌",
         "镜头", "白平衡", "色温", "快门角度", "编码", "分辨率", "大小", "修改",
       ]
       for (i, name) in names.enumerated() {
-        let col = NSTableColumn(identifier: .init(name))
+        let col = NSTableColumn(identifier: .init(name == "等效焦距" ? "焦距" : name))
         col.title = name
-        col.width = ["文件名", "拍摄时间", "状态"].contains(name) ? 182 : 118
+        col.width = name == "等效焦距" ? 275 : ["文件名", "拍摄时间", "状态"].contains(name) ? 182 : 118
         col.isHidden = i >= 11
         col.sortDescriptorPrototype = NSSortDescriptor(key: name, ascending: true)
         table.addTableColumn(col)
@@ -318,7 +319,7 @@
       }
       table.sortDescriptors = [
         NSSortDescriptor(
-          key: defaults.string(forKey: "sort") ?? "文件名", ascending: !defaults.bool(forKey: "desc"))
+          key: defaults.string(forKey: "sort") == "焦距" ? "等效焦距" : (defaults.string(forKey: "sort") ?? "文件名"), ascending: !defaults.bool(forKey: "desc"))
       ]
       table.delegate = context.coordinator
       table.dataSource = context.coordinator

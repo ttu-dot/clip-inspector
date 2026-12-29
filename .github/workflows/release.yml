@@ -25,10 +25,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view v0.1.4 >/dev/null 2>&1; then exit 0; fi
-          gh release create v0.1.4 dist/ClipInspector-universal.zip dist/SHA256SUMS --target "$GITHUB_SHA" --title 'Clip Inspector 0.1.4' --notes 'macOS 14+ · Apple Silicon / Intel · 下载 ClipInspector-universal.zip。修正目录切换后的工具栏遮挡、Canon 字段优先级与预览图误报，统一拍摄参数和音视频单位。内含 ExifTool，使用系统 Perl。临时签名，未经 Apple 公证。请核对 SHA256SUMS 并阅读 README 的首次打开说明。'
+          if gh release view v0.1.5 >/dev/null 2>&1; then exit 0; fi
+          gh release create v0.1.5 dist/ClipInspector-universal.zip dist/SHA256SUMS --target "$GITHUB_SHA" --title 'Clip Inspector 0.1.5' --notes 'macOS 14+ · Apple Silicon / Intel · 下载 ClipInspector-universal.zip。列表与详情显示 35 mm 等效焦距，支持 Sony RTMD 0x8004。优先使用明确等效标签。V1 标准帧率 4K 两端仅附无额外裁切参考，实际值未知显示 —。物理焦距保留在全部元数据。内含 ExifTool，使用系统 Perl。临时签名，未经 Apple 公证。请核对 SHA256SUMS 并阅读 README 的首次打开说明。'
           mkdir verify
-          gh release download v0.1.4 -D verify
+          gh release download v0.1.5 -D verify
           cd verify
           cmp SHA256SUMS ../dist/SHA256SUMS
           shasum -a 256 -c SHA256SUMS

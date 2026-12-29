@@ -7,7 +7,7 @@ let groups = [
   (
     "拍摄",
     [
-      "相机型号", "品牌", "拍摄时间", "镜头", "拍摄 fps", "快门", "快门角度", "ISO", "光圈", "焦距", "曝光补偿", "白平衡", "色温",
+      "相机型号", "品牌", "拍摄时间", "镜头", "拍摄 fps", "快门", "快门角度", "ISO", "光圈", "等效焦距", "曝光补偿", "白平衡", "色温",
       "Gamma",
     ]
   ),
@@ -20,7 +20,7 @@ let aliases = [
   "拍摄时间": "DateTimeOriginal CreationDateValue CreationDate", "镜头": "LensModel LensID",
   "拍摄 fps": "VideoFormatVideoFrameCaptureFps CaptureFrameRate RecordingFrameRate",
   "回放 fps": "VideoFrameRate NominalFPS", "快门": "ExposureTime ShutterSpeed",
-  "ISO": "ISO RecommendedExposureIndex ISOSetting ISOSpeedRatings", "光圈": "FNumber Aperture", "焦距": "FocalLength",
+  "ISO": "ISO RecommendedExposureIndex ISOSetting ISOSpeedRatings", "光圈": "FNumber Aperture", "等效焦距": "LensZoom35mm FocalLengthIn35mmFormat FocalLengthIn35mmFilm FocalLength35mmEquivalent",
   "曝光补偿": "ExposureCompensation", "白平衡": "WhiteBalance", "色温": "ColorTemperature ColorTemperatureSetting WhiteBalanceKelvin",
   "Gamma": "CaptureGammaEquation GammaEquation", "时长": "Seconds Duration",
   "编码": "VideoFormatVideoFrameVideoCodec CompressorID Codec", "Profile": "AVCProfile VideoProfile",
@@ -40,7 +40,7 @@ func number(_ s: String) -> Double? {
 }
 private let units: [String: [String: Double]] = [
   "采样率":["khz":1000,"hz":1], "大小":["gb":1e9,"mb":1e6,"kb":1000,"b":1],
-  "光圈":[:], "焦距":["mm":1], "快门":["ms":0.001,"s":1], "时长":["ms":0.001,"s":1],
+  "光圈":[:], "等效焦距":["mm":1], "快门":["ms":0.001,"s":1], "时长":["ms":0.001,"s":1],
   "色温":["k":1], "拍摄 fps":["fps":1], "回放 fps":["fps":1],
   "ISO":[:], "声道":[:], "曝光补偿":["ev":1], "位深":["bit":1]
 ]
@@ -69,7 +69,7 @@ func displayNumber(_ field: String, _ n: Double) -> String {
     }
     return decimal(n, 8) + " s"
   case "光圈": return "f/" + decimal(n, n < 1 ? 2 : 1)
-  case "焦距": return decimal(n) + " mm"
+  case "等效焦距": return decimal(n) + " mm"
   case "码率","音频码率": return decimal(n/1e6, n < 1000 ? 6 : 3) + " Mbps"
   case "采样率": return decimal(n/1000) + " kHz"
   case "位深": return decimal(n) + " bit"
@@ -124,6 +124,29 @@ struct Clip: Identifiable, Codable {
   subscript(_ key: String) -> String {
     key == "文件名" ? id.lastPathComponent : key == "状态" ? status : fields[key]?.text ?? "—"
   }
+  private func v1Reference() -> Int? {
+    guard fields["相机型号"]?.text == "Canon PowerShot V1", fields["品牌"]?.text == "Canon",
+          fields["封装"]?.text == "MP4", fields["分辨率"]?.text == "3840 × 2160 px",
+          let rate = fields["回放 fps"], !rate.text.contains("冲突"), let fps = rate.n,
+          [23.976,24,25,29.97,30].contains(where: { abs(fps - $0) < 0.001 }),
+          fields["拍摄 fps"].map({ $0.n.map { abs($0-fps) < 0.001 } == true && !$0.text.contains("冲突") }) ?? true
+    else { return nil }
+    func matching(_ tag:String, _ group:String) -> Set<String> {
+      Set(raw.compactMap { k,v in k.hasPrefix(group + ":") && k.hasSuffix(":" + tag) ? v : nil })
+    }
+    guard matching("ContinuousDrive","Canon") == ["2"], matching("DigitalZoom","Canon") == ["0"],
+          raw.contains(where: { $0.key.hasPrefix("Track") && $0.key.hasSuffix(":VideoFrameRate") }),
+          !raw.contains(where: { k,v in
+            ["MovieDigitalIS","SubjectTrackingIS","MovieCrop","MovieCropping","DigitalIS"]
+              .contains(String(k.split(separator:":").last ?? "")) && !["0","off","disabled"].contains(v.lowercased())
+          }) else { return nil }
+    let values = matching("FocalLength","ExifIFD").union(matching("FocalLength","Canon"))
+    guard values.count == 1, let v = values.first, let mm = number(v) else { return nil }
+    // Only the two published endpoints. No interpolation from rounded specifications.
+    if abs(mm-8.2) < 0.0001 { return 17 }
+    if abs(mm-25.6) < 0.0001 { return 52 }
+    return nil
+  }
   mutating func normalize() {
     fields = [:]
     var index = [String: [String]]()
@@ -154,6 +177,11 @@ struct Clip: Identifiable, Codable {
           let parts = key.components(separatedBy: ":")
           let timed = key.hasPrefix("SRT:") || (parts.contains { $0.hasPrefix("Doc") }
             && (key.hasPrefix("Track") || key.hasPrefix("RTMD:") || key.hasPrefix("XML:Timed")))
+          if field == "等效焦距" {
+            guard !key.hasPrefix("Composite:"), let mm = quantity(field,raw[key]!),
+                  mm > 0, mm < 65535 else { continue }
+            if tag == "LensZoom35mm" && !key.hasPrefix("RTMD:") { continue }
+          }
           if field == "镜头", tag == "LensID", number(raw[key]!) != nil { continue }
           if tag.hasPrefix("Estimated"), !order.isEmpty { continue }
           if field == "色度", tag == "ChromaSubsampling", number(raw[key]!) != nil { continue }
@@ -250,6 +278,11 @@ struct Clip: Identifiable, Codable {
         v.n = dims[0] * dims[1]
         fields["分辨率"] = v
       }
+    }
+    if fields["等效焦距"] == nil, let reference = v1Reference() {
+      // The public specification describes the uncropped field of view only.
+      let text = "—（无额外裁切时约 " + String(reference) + " mm，实际裁切未知）"
+      fields["等效焦距"] = Value(text:text, source:"Canon PowerShot V1 · 4K 16:9 视频规格", n:nil)
     }
     search = ([id.lastPathComponent] + fields.values.map { $0.text } + raw.values).joined(
       separator: "\n")

@@ -146,7 +146,7 @@ struct Engine: Sendable {
     async throws -> Clip
   {
     let u = input.url
-    let key = input.fingerprint + engine.path + version + "map8"
+    let key = input.fingerprint + engine.path + version + "map9"
     let file = cache.appendingPathComponent(
       SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined())
     let prior = (try? Data(contentsOf: file)).flatMap {
@@ -226,7 +226,7 @@ struct Engine: Sendable {
     }
     try Task.checkCancellation()
     c.normalize()
-    if !c.status.contains("失败") && key == input.fingerprint + engine.path + version + "map8" {
+    if !c.status.contains("失败") && key == input.fingerprint + engine.path + version + "map9" {
       try? fm.createDirectory(at: cache, withIntermediateDirectories: true)
       try? JSONEncoder().encode(c).write(to: file, options: .atomic)
     }
@@ -250,6 +250,7 @@ func startupScan(_ requested: URL, fallback: URL) throws -> (URL, [URL], [Input]
 // arbitrary image bytes for a two-byte tag. Accept only the camera local set.
 enum RTMD {
   struct Packet {
+    var equivalentMM: Double?
     var gammaUL: String?
     var kelvin: Int?
     var wbMode: Int?
@@ -278,13 +279,19 @@ enum RTMD {
       }
       let end = i + size
       guard end <= bytes.count else { return nil }
-      if group != 0x0201 && group != 0x7f01 { i = end; continue }
+      if group != 0x0101 && group != 0x0201 && group != 0x7f01 { i = end; continue }
       while i < end {
         guard i + 4 <= end else { return nil }
         let tag = word(i), length = word(i+2)
         i += 4
         guard i + length <= end else { return nil }
         switch (group, tag, length) {
+        case (0x0101, 0x8004, 2):
+          // RDD 18 §5.1.1 LensSerialHalfFloat, signed decimal exponent, metres.
+          let w = word(i)
+          let exponent = Int(Int16(bitPattern: UInt16(w)) >> 12)
+          let mm = Double(w & 0xfff) * pow(10.0,Double(exponent + 3))
+          if w != 0xffff && mm > 0 && mm < 65535 { result.equivalentMM = mm }
         case (0x0201, 0x3210, 16):
           result.gammaUL = bytes[i..<(i+16)].map { String(format: "%02x", $0) }.joined()
         case (0x0201, 0x810e, 2):
@@ -400,6 +407,7 @@ enum RTMD {
 extension Clip {
   mutating func applyPacket(_ i: Int, _ packet: RTMD.Packet) {
     let prefix = "RTMD:Doc\(i+1):"
+    if let mm = packet.equivalentMM { raw[prefix + "0x8004:LensZoom35mm"] = String(mm) }
     if let ul = packet.gammaUL {
       raw[prefix + "0x3210:CaptureGammaUL"] = ul
       raw[prefix + "0x3210:CaptureGammaEquation"] = captureCurves[ul]
