@@ -5,6 +5,35 @@ import Foundation
   import AppKit
   import CryptoKit
 #endif
+// ISO/IEC 14496-15 decoder configuration records, not container pixel depth.
+func videoProperties(_ atoms: [String:Any]) -> [String:String] {
+  if let h = atoms["hvcC"] as? Data, h.count >= 23, h.first == 1 {
+    let b = Array(h.prefix(23))
+    return ["AV:hvcC:ChromaFormat":String(b[16] & 3),
+            "AV:hvcC:BitDepthLuma":String(8 + (b[17] & 7))]
+  }
+  guard let data = atoms["avcC"] as? Data, (7...1048576).contains(data.count) else { return [:] }
+  let b = Array(data)
+  guard b[0] == 1, [100,110,122,144].contains(b[1]) else { return [:] }
+  var offset = 6
+  func skip(_ count: Int) -> Bool {
+    guard count > 0 else { return false }
+    for _ in 0..<count {
+      guard offset + 2 <= b.count else { return false }
+      let length = Int(b[offset])*256 + Int(b[offset+1])
+      guard length > 0, offset + 2 + length <= b.count else { return false }
+      offset += 2 + length
+    }
+    return true
+  }
+  guard skip(Int(b[5] & 31)), offset < b.count else { return [:] }
+  let count = Int(b[offset])
+  offset += 1
+  guard skip(count), offset + 4 <= b.count, b[offset] & 0xfc == 0xfc,
+        b[offset+1] & 0xf8 == 0xf8, b[offset+2] & 0xf8 == 0xf8 else { return [:] }
+  return ["AV:avcC:ChromaFormat":String(b[offset] & 3),
+          "AV:avcC:BitDepthLuma":String(8 + (b[offset+1] & 7))]
+}
 let fm = FileManager.default
 struct Input: Sendable {
   let url: URL
@@ -146,7 +175,7 @@ struct Engine: Sendable {
     async throws -> Clip
   {
     let u = input.url
-    let key = input.fingerprint + engine.path + version + "map9"
+    let key = input.fingerprint + engine.path + version + "map10"
     let file = cache.appendingPathComponent(
       SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined())
     let prior = (try? Data(contentsOf: file)).flatMap {
@@ -193,10 +222,8 @@ struct Engine: Sendable {
       }
       if let descriptions = try? await t.load(.formatDescriptions), let f = descriptions.first {
         if let atoms = CMFormatDescriptionGetExtension(f,
-             extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String:Any],
-           let data = atoms["hvcC"] as? Data, data.count >= 23, data[0] == 1 {
-          c.raw["AV:hvcC:ChromaFormat"] = String(data[16] & 3)
-          c.raw["AV:hvcC:BitDepthLuma"] = String(8 + (data[17] & 7))
+             extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String:Any] {
+          c.raw.merge(videoProperties(atoms)) { a,_ in a }
         }
         var type = CMFormatDescriptionGetMediaSubType(f).bigEndian
         c.raw["AV:Codec"] = withUnsafeBytes(of: &type) { String(bytes: $0, encoding: .ascii) }
@@ -226,7 +253,7 @@ struct Engine: Sendable {
     }
     try Task.checkCancellation()
     c.normalize()
-    if !c.status.contains("失败") && key == input.fingerprint + engine.path + version + "map9" {
+    if !c.status.contains("失败") && key == input.fingerprint + engine.path + version + "map10" {
       try? fm.createDirectory(at: cache, withIntermediateDirectories: true)
       try? JSONEncoder().encode(c).write(to: file, options: .atomic)
     }

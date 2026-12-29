@@ -31,14 +31,16 @@ Clip Inspector 是 macOS 14+ 本地视频元数据浏览器。只读素材和同
 
 设置 → 外观提供跟随系统、Silver 浅色和 Graphite 深色。常用字段分组显示，右击可复制长值。
 
-Gamma 优先读取相机 RTMD 0x3210 完整 16 字节标识，参考 [Sony 解析器](https://github.com/AdrianEddy/telemetry-parser/blob/master/src/sony/rtmd_tags.rs) 和 [SMPTE 标签注册表](https://registry.smpte-ra.org/view/published/Labels.xml)。支持 S-Log、S-Log2、BT.709、Linear、PQ、HLG 等明确映射，以及可识别的 CaptureGammaEquation / GammaEquation 名称。未知标识保留原值，不根据 Picture Profile、编码传递特性或色彩原色推测。
+v0.1.6 从可用的 avcC 高规格扩展和 hvcC 读取亮度位深与色度采样。读取 [Canon LogInfo](https://exiftool.org/TagNames/Canon.html#LogInfo) 的 CanonLogVersion（数值 3 或 CLogV3 显示 C-Log3）。关闭、未知或缺失时不据此推断曲线。保留厂商拍摄参数，排除嵌入预览图的 EXIF 等效焦距。V1 实际焦距仍可用于有条件的视频规格参考。
+
+Sony Gamma 优先读取相机 RTMD 0x3210 完整 16 字节标识，参考 [Sony 解析器](https://github.com/AdrianEddy/telemetry-parser/blob/master/src/sony/rtmd_tags.rs) 和 [SMPTE 标签注册表](https://registry.smpte-ra.org/view/published/Labels.xml)。支持 S-Log、S-Log2、BT.709、Linear、PQ、HLG 等明确映射，以及可识别的 CaptureGammaEquation / GammaEquation 名称。未知标识保留原值，不根据 Picture Profile、编码传递特性或色彩原色推测。
 
 依据 [SMPTE RDD 18:2021 表 3、§5.4.20](https://pub.smpte.org/pub/rdd18/rdd18-2021.pdf) 实现 Sony RTMD 补充读取，支持常规非分片 MP4 / MOV 的 rtmd 轨道，依据采样表定位 KLV，直接读取 0x810E 的大端 Kelvin 数值。0x810D 与 0xE303 是模式字段，不作为温度。未检测到有效温度时保留 —。兼容已有 ExifTool 和旁车来源。补充扫描上限为 120000 个采样点、192 MiB 或 15 秒，只汇总实际读取的样本。合成测试覆盖明确温度、缺失、变化与截断数据。
 
 
 内嵌 XML DeviceModelName / Model 与厂商字段保留在原始列表。拍摄 fps 只接受明确的拍摄标签，视频轨帧率和时间码不能替代。快门角度只在曝光与拍摄帧率都有依据且未发现冲突时计算。时序范围仅代表解析样本。通过分组、Doc 和 Copy 对照 SampleTime。SRT 仅处理时间块内已知方括号参数。XML 禁用外部实体并拒绝 DTD。超 16 MB 旁车跳过。ExifTool 快读限 20 秒，深读限 120 秒，输出上限 64 MB。
 
-v0.1.5 使用四份私有原片只读回归，另用合成数据验证 0x8004 的正例和错误标签。文件内容 SHA-256 前后一致。没有实拍慢动作、动态曝光或旁车样本。未做 VFR 逐帧检测，AV 轨道名义速率仅作回放参考。色彩和编码高级字段可能缺失。原始列表是 ExifTool 数字模式的标签值。
+v0.1.6 使用四份私有原片只读回归，另用合成数据验证 0x8004 的正例和错误标签。文件内容 SHA-256 前后一致。没有实拍慢动作、动态曝光或旁车样本。未做 VFR 逐帧检测，AV 轨道名义速率仅作回放参考。色彩和编码高级字段可能缺失。原始列表是 ExifTool 数字模式的标签值。
 
 ## 开发
 

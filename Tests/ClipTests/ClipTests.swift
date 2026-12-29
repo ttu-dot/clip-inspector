@@ -42,12 +42,46 @@ final class ClipTests: XCTestCase {
     bad["Canon:Doc1:WhiteBalance"] = "0"
     for k in ["快门","ISO","白平衡"] { XCTAssertTrue(sample(bad)[k].contains("冲突"),k) }
   }
+  func testMovieConfiguration() {
+    let avc = Data([1,100,0,40,255,225,0,2,103,0,1,0,1,104,253,248,248,0])
+    let av = sample(videoProperties(["avcC":avc]))
+    XCTAssertEqual(av["位深"],"8 bit")
+    XCTAssertEqual(av["色度"],"4:2:0")
+    for end in 0..<avc.count {
+      XCTAssertTrue(videoProperties(["avcC":Data(avc.prefix(end))]).isEmpty)
+    }
+    var hevc = Data(repeating:0,count:23)
+    hevc[0] = 1
+    hevc[16] = 254
+    hevc[17] = 250
+    let hv = sample(videoProperties(["hvcC":hevc]))
+    XCTAssertEqual(hv["位深"],"10 bit")
+    XCTAssertEqual(hv["色度"],"4:2:2")
+    XCTAssertEqual(hv["Gamma"],"—")
+  }
+  func testCanonLog() {
+    let key = "Canon:Doc1:CanonLogVersion"
+    for v in ["3","CLogV3"] {
+      let c = sample([key:v,"Track1:Main:MatrixCoefficients":"1","Canon:Doc1:PictureStyle":"Neutral"])
+      XCTAssertEqual(c["Gamma"],"C-Log3")
+      XCTAssertEqual(c.raw[key],v)
+      XCTAssertTrue(c.fields["Gamma"]?.source.contains("CanonLogVersion") == true)
+      XCTAssertTrue(c.search.contains("C-Log3"))
+    }
+    for v in ["0","OFF","4","2147483647",""] {
+      XCTAssertEqual(sample([key:v,"Canon:Doc1:ColorSpace2":"2","Track1:Main:TransferCharacteristics":"1"])["Gamma"],"—")
+    }
+    XCTAssertEqual(sample(["X:CanonLogVersion":"3"])["Gamma"],"—")
+    XCTAssertEqual(sample([key:"3","XML:GammaEquation":"Canon Log 3"])["Gamma"],"C-Log3")
+    XCTAssertTrue(sample([key:"3","XML:GammaEquation":"BT.709"])["Gamma"].contains("冲突"))
+  }
   func testEquivalent() throws {
     var p = packet(nil)
     p[40] = 1
     p[47] += 6
     p += [0x80,4,0,2,0xba,0x28] // 2600 x 10^-5 metres
-    var c = sample(["Composite:Main:FocalLength35efl":"39"])
+    var c = sample(["Composite:Main:FocalLength35efl":"39","ExifIFD:Doc1:FocalLengthIn35mmFormat":"45"])
+    XCTAssertEqual(c["等效焦距"],"—")
     let lens = try XCTUnwrap(RTMD.parse(p))
     for i in 0...1 { c.applyPacket(i,lens) }
     c.normalize()
@@ -60,7 +94,11 @@ final class ClipTests: XCTestCase {
       "Track1:Main:ImageWidth":"3840","Track1:Main:ImageHeight":"2160","Track1:Main:VideoFrameRate":"25"]
     XCTAssertTrue(sample(raw)["等效焦距"].contains("无额外裁切时约 52 mm"))
     XCTAssertNil(sample(raw).fields["等效焦距"]?.n)
-    raw["ExifIFD:FocalLength"] = "8.2"
+    raw.removeValue(forKey:"ExifIFD:FocalLength")
+    raw["ExifIFD:Doc1:FocalLength"] = "8.2"
+    raw["ExifIFD:Doc1:Copy1:FocalLengthIn35mmFormat"] = "16"
+    raw["Canon:Doc1:Copy1:FocalLength"] = "8.2"
+    raw["File:Doc1:FileType"] = "JPEG"
     XCTAssertTrue(sample(raw)["等效焦距"].contains("约 17 mm"))
     for fps in ["50","59.94","60"] {
       raw["Track1:Main:VideoFrameRate"] = fps
@@ -71,7 +109,7 @@ final class ClipTests: XCTestCase {
     XCTAssertEqual(sample(raw)["等效焦距"],"—")
     raw["ExifIFD:FocalLengthIn35mmFormat"] = "21"
     XCTAssertEqual(sample(raw)["等效焦距"],"21 mm")
-    XCTAssertEqual(sample(raw).raw["ExifIFD:FocalLength"],"8.2")
+    XCTAssertEqual(sample(raw).raw["ExifIFD:Doc1:FocalLength"],"8.2")
     XCTAssertEqual(sample(["Sony:CropMode":"S35","EXIF:FocalLength":"35"])["等效焦距"],"—")
   }
   func testMissing() {

@@ -22,7 +22,7 @@ let aliases = [
   "回放 fps": "VideoFrameRate NominalFPS", "快门": "ExposureTime ShutterSpeed",
   "ISO": "ISO RecommendedExposureIndex ISOSetting ISOSpeedRatings", "光圈": "FNumber Aperture", "等效焦距": "LensZoom35mm FocalLengthIn35mmFormat FocalLengthIn35mmFilm FocalLength35mmEquivalent",
   "曝光补偿": "ExposureCompensation", "白平衡": "WhiteBalance", "色温": "ColorTemperature ColorTemperatureSetting WhiteBalanceKelvin",
-  "Gamma": "CaptureGammaEquation GammaEquation", "时长": "Seconds Duration",
+  "Gamma": "CaptureGammaEquation CanonLogVersion GammaEquation", "时长": "Seconds Duration",
   "编码": "VideoFormatVideoFrameVideoCodec CompressorID Codec", "Profile": "AVCProfile VideoProfile",
   "码率": "VideoAvgBitrate VideoBitrate EstimatedVideoRate",
   "位深": "BitDepthLuma BitsPerComponent", "色度": "ChromaFormat ChromaSubsampling",
@@ -156,6 +156,7 @@ struct Clip: Identifiable, Codable {
       else { continue }
       if ["GammaEquation", "CaptureGammaEquation"].contains(tag), equation(v) == nil { continue }
       if ["FileType","ImageWidth","ImageHeight"].contains(tag) && k.contains(":Doc") { continue }
+      if tag == "CanonLogVersion" && (!k.hasPrefix("Canon:") || canonLog(v) == nil) { continue }
       index[tag, default: []].append(k)
     }
     for field in groups.flatMap({ $0.1 }) {
@@ -164,6 +165,7 @@ struct Clip: Identifiable, Codable {
       let canon = index["Make"]?.contains { raw[$0] == "Canon" } == true
       func value(_ key: String) -> String {
         let v = raw[key]!
+        if field == "Gamma", key.hasSuffix(":CanonLogVersion"), let curve = canonLog(v) { return curve }
         if field == "白平衡" {
           if key.hasPrefix("Canon:"), v == "9" { return "手动（色温）" }
           if key.hasPrefix("ExifIFD:") { return ["1":"手动","0":"自动"][v] ?? v }
@@ -178,6 +180,9 @@ struct Clip: Identifiable, Codable {
           let timed = key.hasPrefix("SRT:") || (parts.contains { $0.hasPrefix("Doc") }
             && (key.hasPrefix("Track") || key.hasPrefix("RTMD:") || key.hasPrefix("XML:Timed")))
           if field == "等效焦距" {
+            // A JPEG's EXIF describes a still field of view, not the movie crop.
+            if parts.contains(where: { $0.hasPrefix("Doc") }),
+              ["ExifIFD","IFD0","IFD1","EXIF","XMP-exif"].contains(parts.first ?? "") { continue }
             guard !key.hasPrefix("Composite:"), let mm = quantity(field,raw[key]!),
                   mm > 0, mm < 65535 else { continue }
             if tag == "LensZoom35mm" && !key.hasPrefix("RTMD:") { continue }
@@ -297,11 +302,21 @@ let captureCurves = [
   "060e2b340401010d04010101010a0000": "PQ",
   "060e2b340401010d04010101010b0000": "HLG",
 ]
+// ExifTool Canon LogInfo entry 11. OFF carries no positive curve identity.
+func canonLog(_ value: String) -> String? {
+  switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+  case "1","clogv1": return "C-Log"
+  case "2","clogv2": return "C-Log2"
+  case "3","clogv3": return "C-Log3"
+  default: return nil
+  }
+}
 func equation(_ value: String) -> String? {
   let v = value.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
   let hex = v.replacingOccurrences(of: "urn:smpte:ul:", with: "").filter { !" .-".contains($0) }
   if let curve = captureCurves[hex] { return curve }
-  return ["slog":"S-Log", "slog2":"S-Log2", "slog3":"S-Log3", "bt709":"BT.709",
+  return ["clog":"C-Log","clog2":"C-Log2","clog3":"C-Log3","canonlog3":"C-Log3",
+          "slog":"S-Log", "slog2":"S-Log2", "slog3":"S-Log3", "bt709":"BT.709",
           "rec709":"BT.709", "hlg":"HLG", "pq":"PQ", "linear":"Linear"][hex]
 }
 final class SideXML: NSObject, XMLParserDelegate {
